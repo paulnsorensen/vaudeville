@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -134,6 +135,12 @@ class TypeSafeHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         pass
+
+
+@pytest.fixture
+def short_sock_path() -> Iterator[str]:
+    with tempfile.TemporaryDirectory(prefix="vd-", dir="/tmp") as directory:
+        yield directory
 
 
 @pytest.fixture

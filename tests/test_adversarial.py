@@ -42,6 +42,8 @@ _MANIFEST_VERSION = json.loads(
 
 
 def _write_rule(rules_root: Path) -> None:
+    # Keep rule discovery inside the fixture even when pytest runs under another checkout.
+    subprocess.run(["git", "init", "--quiet", rules_root], check=True)
     rules_dir = rules_root / ".vaudeville" / "rules"
     rules_dir.mkdir(parents=True, exist_ok=True)
     (rules_dir / "safe.yaml").write_text(

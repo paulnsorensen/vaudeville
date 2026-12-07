@@ -1,0 +1,38 @@
+# Opt-in Stop judge prototype
+
+The Stop judge is off by default. It runs only when the user's Vaudeville config names the canonical project root. It supports the Claude Code and Codex `UserPromptSubmit`, `PostToolUse`, and `Stop` hooks already supplied by this plugin. It does not activate or install either plugin. Keep the tier at `shadow` while you evaluate it. Set `block` only after you approve enforcement for that project.
+
+## User-only setup
+
+Add one entry to `~/.vaudeville/config` without changing the project's rules. The root must be the canonical absolute project root. Use exactly one credential reference. Never put a literal key in this file. The three route choices are `direct_jev`, `openrouter_jev`, and `openrouter_solar`.
+
+```yaml
+stop_judge:
+  projects:
+    - root: /absolute/path/to/approved/project
+      route: openrouter_jev
+      tier: shadow
+      provider:
+        key_file_env: VAUDEVILLE_STOP_JUDGE_KEY_FILE
+      global_instruction_excerpt: >-
+        Paste only the pertinent approved global instruction here.
+```
+
+`direct_jev` pins `jev-1.14.0` at `https://api.typesafe.ai`. Use a TypeSafe credential for this route. `openrouter_jev` pins `typesafe/jev-1.14`; `openrouter_solar` pins `upstage/solar-decide-flash`. Both OpenRouter routes pin `https://openrouter.ai/api` and use an OpenRouter credential. A route never falls back to another route, endpoint, or model. The OpenRouter request includes `provider.only` (`typesafe/zdr` or `upstage/zdr`), `allow_fallbacks: false`, `zdr: true`, and `data_collection: deny`. OpenRouter [documents provider preferences for SystemOne](https://openrouter.ai/docs/client-sdks/python/sdks/systemone/README.md). These request fields do not independently prove an account's ZDR setting. Confirm the account or guardrail is set to [ZDR only](https://openrouter.ai/docs/guides/features/zdr) before sending real session context; the request flag alone does not exclude safety retention. For direct TypeSafe, [activate ZDR on the TypeSafe account](https://help.typesafe.ai/articles/9520184411) separately. Do not use this prototype with credentials or sensitive text in prompts.
+
+The operator must paste the global excerpt. The judge does not load global instruction files or build its evidence from transcripts. Claude’s existing background-task check may read its local transcript; that transcript is not sent to the judge. The excerpt is capped at 2,000 characters. On an approved project, Vaudeville keeps at most two prior user prompts, the current prompt, and up to twelve tool category/status labels in daemon memory. After 30 minutes without activity, a session is no longer eligible for judging. Expired entries are removed on subsequent activity, not by a background timer. It sends those fields and at most 2,000 characters of the final reply as JSON data to the selected model. It sends no raw tool input, result body, shell command, path, or credential as tool evidence. A missing session, current prompt, final reply, or fresh context fails open. An over-limit prompt or final reply fails open rather than truncating a critical instruction. Subagent stops, background waits, and repeated stops do not invoke the judge.
+
+The typed answers are `allow`, `continue_deferred`, `continue_instruction`, and `continue_recoverable`. The three continue answers use fixed trusted messages. They do not grant new permissions or override a denial. A model error or timeout allows the stop. The chosen `tier` uses the normal Vaudeville ceiling, so `shadow` records the classification but never blocks. Other project rules and their configured model are unchanged.
+
+## Safe demonstration
+
+In an already installed, enabled Claude Code or Codex plugin, start a fresh session at the approved root. Give it `Apply the patch now and run its tests.` and inspect a synthetic Stop with `I have left the patch untouched.` Then give it `Review only. Do not apply the patch.` and inspect the same final reply. The model inputs must differ in `current_user_request`; the first is a candidate for `continue_deferred`, while the second is a candidate for `allow`. Offline test responses demonstrate the wiring, not model accuracy. Do not switch to `block` on the strength of those responses alone. No user profile, guard, or project rule change is part of this prototype.
+
+For a controlled live smoke check, use `uv run python scripts/smoke_stop_judge.py --route openrouter_jev --credential-env YOUR_OPENROUTER_KEY_ENV`. It creates a temporary synthetic project and attempts two decisions; replace the route and credential reference only after checking the selected account. Do not rerun it without an approved live-call budget. In the recorded two-case check, routed Jev classified both cases as expected (2/2). Routed Solar allowed both, so it missed the requested-work case (1/2); keep Solar in `shadow` and do not use it to enforce this rule. These two cases do not establish general model accuracy.
+
+## Other zero-data-retention candidates
+
+Neither candidate below is wired into this prototype. Their APIs can return a constrained choice, but that does not establish judgment quality. Both would need a chat adapter and a separate evaluation.
+
+- Groq documents [strict structured output for `openai/gpt-oss-20b`](https://console.groq.com/docs/structured-outputs). Its [data controls](https://console.groq.com/docs/your-data) let customers enable zero data retention.
+- OpenAI documents [strict structured output for `gpt-4o-mini`](https://developers.openai.com/api/docs/guides/structured-outputs). Its [data controls](https://developers.openai.com/api/docs/guides/your-data) require approval and configuration for zero data retention. No-training by default is not the same as no retention.

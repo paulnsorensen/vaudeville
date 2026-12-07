@@ -1,6 +1,6 @@
 ---
 owner: paulnsorensen
-last_verified: 2026-10-12
+last_verified: 2026-12-07
 confidence: high
 ---
 # Jev decision capabilities
@@ -57,13 +57,13 @@ Counts, elapsed time, and verification exit codes should not become guesses abou
 The source also warns about literal instructions, conflicting criteria, and option-order effects.
 These are source constraints, not measured runtime accuracy in this research.
 
-## Stateful proposal boundary
+## Context available at Stop
 
-Jev decision capabilities can classify supplied event content or supplied history.
-Persistent obligations, resets, event ordering, and deadlines remain application design questions.
-The [stateful rule patterns](../ideas/stateful-rule-patterns.md) page records proposed extensions.
-No new output schema or cross-event engine is approved.
-No live Jev API call runs during this research.
+An ordinary Stop rule sees the final assistant message. “I have left the patch untouched” can mean that the agent ignored an edit request or that it followed a review-only request. Changing the model cannot recover that distinction. The opt-in Stop judge supplies the current request, limited prior requests, an operator-approved instruction excerpt and recent tool categories from the same session.[^3] The excerpt is not an automatic or complete reading of global AGENTS.md. A shell tool event does not prove that tests passed.
+
+Use one typed choice for the judgment. The application maps each intervention to fixed text and lets a Stop stand if it cannot obtain a decision. Shadow mode observes decisions without blocking, but still sends evidence to the selected model. The [stateful rule patterns](../ideas/stateful-rule-patterns.md) proposal remains separate: this prototype does not add persistent obligations or cross-event state to ordinary YAML rules.
+
+[^3]: vaudeville/server/hook/stop_judge.py; vaudeville/server/hook/pipeline.py; docs/prototypes/stop-judge.md.
 
 [^1]: vaudeville/server/agents/output_types.py:20-43; pyproject.toml:27-35; TypeSafeModel 2.47.0 class documentation and question mapping inspected on 2026-10-12.
 [^2]: vaudeville/rules/models.py:92-99; vaudeville/server/agents/rewrite.py:21-23,39-54.

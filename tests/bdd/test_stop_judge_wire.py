@@ -139,9 +139,11 @@ class TypeSafeHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def wire(
     tmp_path: Path,
+    short_sock_path: str,
 ) -> Iterator[tuple[Path, Path, dict[str, str], TypeSafeServer, subprocess.Popen[str]]]:
-    home, project, runtime = (tmp_path / name for name in ("home", "project", "runtime"))
-    for path in (home, project, runtime):
+    home, project = (tmp_path / name for name in ("home", "project"))
+    runtime = Path(short_sock_path)
+    for path in (home, project):
         path.mkdir(mode=0o700)
     subprocess.run(
         ["git", "init", "--quiet", str(project)],
@@ -166,6 +168,7 @@ def wire(
         "CLAUDE_PLUGIN_ROOT": str(PLUGIN_ROOT),
         "VAUDEVILLE_SOCKET": str(runtime / "daemon.sock"),
         "VAUDEVILLE_BDD_RUNTIME": str(runtime),
+        "XDG_RUNTIME_DIR": str(runtime),
         "VAUDEVILLE_BDD_LOGS": str(home / ".vaudeville" / "logs"),
         "BDD_TYPESAFE_KEY": "bdd-fake-key",
         "VAUDEVILLE_BDD_DIRECT_ENDPOINT": f"http://127.0.0.1:{server.server_port}",

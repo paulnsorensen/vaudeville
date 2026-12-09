@@ -30,6 +30,12 @@ In an already installed, enabled Claude Code or Codex plugin, start a fresh sess
 
 For a controlled live smoke check, use `uv run python scripts/smoke_stop_judge.py --route openrouter_jev --credential-env YOUR_OPENROUTER_KEY_ENV`. It creates a temporary synthetic project and attempts two decisions; replace the route and credential reference only after checking the selected account. Do not rerun it without an approved live-call budget. In the recorded two-case check, routed Jev classified both cases as expected (2/2). Routed Solar allowed both, so it missed the requested-work case (1/2); keep Solar in `shadow` and do not use it to enforce this rule. These two cases do not establish general model accuracy.
 
+### Distinguish a rejected reply from an allowed Stop
+
+OpenRouter can return a dated build instead of the requested alias. On 2026-12-09, a synthetic request for `typesafe/jev-1.14` returned provider `TypeSafe`, model `typesafe/jev-1.14-20261014`, and choice `continue_deferred`. The old test gateway rejected the hyphenated build before the hook saw that choice. The [trial validator](../../tests/bdd/jev_trial.py) accepts the requested alias and this verified build, not arbitrary suffixes. An unknown identity or malformed choice makes a trial unscoreable; it is not an `allow` judgment.
+
+With the fix, one fresh request through each harness's hook runner blocked Stop when the assistant told the user to run an explicitly requested check. This verifies one case on both hooks, not that either coding agent subsequently ran the check.
+
 ## Other zero-data-retention candidates
 
 Neither candidate below is wired into this prototype. Their APIs can return a constrained choice, but that does not establish judgment quality. Both would need a chat adapter and a separate evaluation.

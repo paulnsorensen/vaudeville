@@ -15,6 +15,7 @@ from typing import Any, cast
 
 import pytest
 import yaml
+from jev_trial import inspect_jev_reply
 from test_live_hook import PLUGIN_ROOT, wait_for_daemon
 
 DAEMON_CODE = """
@@ -84,6 +85,45 @@ def assert_decision_request(request: dict[str, Any]) -> tuple[str, dict[str, str
     return key, options, selected
 
 
+@pytest.mark.parametrize(
+    ("model", "status"),
+    [
+        ("typesafe/jev-1.14", "ok"),
+        ("typesafe/jev-1.14-20261014", "ok"),
+        ("typesafe/jev-1.14-unknown", "unrecognized"),
+        ("typesafe/jev-1.14.other", "unrecognized"),
+        ("typesafe/jev-1.13-20260917", "unrecognized"),
+        (None, "absent"),
+    ],
+)
+def test_jev_trial_model_identity(model: str | None, status: str) -> None:
+    reply = {
+        "model": model,
+        "provider": "TypeSafe",
+        "answers": {"outcome": {"type": "choice", "choice": "allow"}},
+    }
+    # A recognized choice is retained for diagnosis, even when identity prevents scoring.
+    assert inspect_jev_reply(reply, {"allow", "continue_deferred"}) == {
+        "model_identity": status,
+        "provider_identity": "ok",
+        "choice_schema": "ok",
+        "reported_choice": "allow",
+    }
+
+
+def test_jev_trial_rejects_unverified_provider_and_choice() -> None:
+    for outcome in ({"type": "noul", "choice": "allow"}, {"type": "choice", "choice": "unknown"}):
+        evidence = inspect_jev_reply(
+            {"provider": "unknown", "answers": {"outcome": outcome}}, {"allow"}
+        )
+        assert evidence == {
+            "model_identity": "absent",
+            "provider_identity": "unrecognized",
+            "choice_schema": "unrecognized",
+        }
+    assert set(inspect_jev_reply(None, {"allow"}).values()) == {"absent"}
+
+
 class TypeSafeServer(ThreadingHTTPServer):
     requests: list[dict[str, Any]]
     errors: list[str]
@@ -123,6 +163,15 @@ class TypeSafeHandler(BaseHTTPRequestHandler):
                     }
                 },
             }
+            if self.server.expected_model == "typesafe/jev-1.14":
+                # OpenRouter reports the resolved build, not necessarily the requested alias.
+                response.update(provider="TypeSafe", model="typesafe/jev-1.14-20261014")
+                assert inspect_jev_reply(response, options) == {
+                    "provider_identity": "ok",
+                    "model_identity": "ok",
+                    "choice_schema": "ok",
+                    "reported_choice": selected,
+                }
             body = json.dumps(response).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

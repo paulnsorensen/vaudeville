@@ -1,6 +1,6 @@
 ---
 owner: paulnsorensen
-last_verified: 2026-12-07
+last_verified: 2026-12-09
 confidence: high
 ---
 # Jev decision capabilities
@@ -63,6 +63,9 @@ An ordinary Stop rule sees the final assistant message. “I have left the patch
 
 Use one typed choice for the judgment. The application maps each intervention to fixed text and lets a Stop stand if it cannot obtain a decision. Shadow mode observes decisions without blocking, but still sends evidence to the selected model. The [stateful rule patterns](../ideas/stateful-rule-patterns.md) proposal remains separate: this prototype does not add persistent obligations or cross-event state to ordinary YAML rules.
 
+A routed Jev reply can name the dated build rather than the requested alias. The Stop trial requested `typesafe/jev-1.14` and received `typesafe/jev-1.14-20261014`. Check the provider, build and typed choice separately. If a check fails, record a missing verdict, not a model decision to allow Stop.[^4]
+
+[^4]: docs/prototypes/stop-judge.md; tests/bdd/jev_trial.py; tests/bdd/test_stop_judge_wire.py.
 [^3]: vaudeville/server/hook/stop_judge.py; vaudeville/server/hook/pipeline.py; docs/prototypes/stop-judge.md.
 
 [^1]: vaudeville/server/agents/output_types.py:20-43; pyproject.toml:27-35; TypeSafeModel 2.47.0 class documentation and question mapping inspected on 2026-10-12.

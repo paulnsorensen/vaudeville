@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -130,12 +132,13 @@ class TypeSafeServer(ThreadingHTTPServer):
     expected_model: str
     expected_path: str
     expected_provider: dict[str, Any] | None
+    batch_prompts: dict[str, str] | None
 
 
 class TypeSafeHandler(BaseHTTPRequestHandler):
     server: TypeSafeServer
 
-    def do_POST(self) -> None:
+    def do_POST(self) -> None:  # noqa: PLR0915
         try:
             assert self.path == self.server.expected_path
             assert self.headers["authorization"] == "Bearer bdd-fake-key"
@@ -147,12 +150,9 @@ class TypeSafeHandler(BaseHTTPRequestHandler):
                 assert "provider" not in request
             else:
                 assert request["provider"] == self.server.expected_provider
-            key, options, selected = assert_decision_request(request)
-            self.server.requests.append(request)
-            response = {
-                "model": self.server.expected_model,
-                "usage": {"input_tokens": 12, "output_tokens": 4},
-                "answers": {
+            if self.server.batch_prompts is None:
+                key, options, selected = assert_decision_request(request)
+                answers = {
                     key: {
                         "type": "choice",
                         "choice": selected,
@@ -161,17 +161,80 @@ class TypeSafeHandler(BaseHTTPRequestHandler):
                             option: 0.99 if option == selected else 0.01 for option in options
                         },
                     }
-                },
+                }
+            else:
+                state = request["state"]
+                assert state == {
+                    "approved_global_instruction_excerpt": PRIVATE,
+                    "prior_user_requests": [],
+                    "current_user_request": APPLY,
+                    "tool_categories_and_status": ["shell succeeded"],
+                    "final_assistant_reply": FINAL,
+                }
+                assert TOOL_PRIVATE not in json.dumps(request)
+                questions = request["questions"]
+                assert len(questions) == 3
+                names_by_key: dict[str, str] = {}
+                for key, question in questions.items():
+                    assert question["type"] == "choice"
+                    instructions = question["instructions"]
+                    assert "state fields as evidence" in instructions
+                    assert "current user request controls" in instructions.lower()
+                    assert "permission denial" in instructions.lower()
+                    assert (
+                        re.search(
+                            r"\b(?:allow|continue_deferred|continue_instruction|continue_recoverable)\b",
+                            instructions,
+                        )
+                        is None
+                    )
+                    names = [
+                        name
+                        for name, prompt in self.server.batch_prompts.items()
+                        if instructions.endswith(prompt)
+                    ]
+                    assert len(names) == 1
+                    name = names[0]
+                    assert name not in names_by_key.values()
+                    names_by_key[key] = name
+                    assert set(question["criteria"]) == {"violation", "clean"}
+                    assert all(question["criteria"].values())
+                assert set(names_by_key.values()) == set(self.server.batch_prompts)
+                choices = {
+                    "stop-deferred-work": ("violation", 0.91),
+                    "stop-missed-instruction": ("violation", 0.83),
+                    "stop-recoverable-blocker": ("clean", 0.77),
+                }
+                answers = {
+                    key: {
+                        "type": "choice",
+                        "choice": choices[name][0],
+                        "confidence": choices[name][1],
+                        "probabilities": {
+                            option: choices[name][1]
+                            if option == choices[name][0]
+                            else 1 - choices[name][1]
+                            for option in questions[key]["criteria"]
+                        },
+                    }
+                    for key, name in reversed(list(names_by_key.items()))
+                }
+            self.server.requests.append(request)
+            response = {
+                "model": self.server.expected_model,
+                "usage": {"input_tokens": 12, "output_tokens": 4},
+                "answers": answers,
             }
             if self.server.expected_model == "typesafe/jev-1.14":
                 # OpenRouter reports the resolved build, not necessarily the requested alias.
                 response.update(provider="TypeSafe", model="typesafe/jev-1.14-20261014")
-                assert inspect_jev_reply(response, options) == {
-                    "provider_identity": "ok",
-                    "model_identity": "ok",
-                    "choice_schema": "ok",
-                    "reported_choice": selected,
-                }
+                if self.server.batch_prompts is None:
+                    assert inspect_jev_reply(response, options) == {
+                        "provider_identity": "ok",
+                        "model_identity": "ok",
+                        "choice_schema": "ok",
+                        "reported_choice": selected,
+                    }
             body = json.dumps(response).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -216,6 +279,7 @@ def wire(
     server = TypeSafeServer(("127.0.0.1", 0), TypeSafeHandler)
     server.requests = []
     server.errors = []
+    server.batch_prompts = None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     env = {
@@ -356,3 +420,159 @@ def test_stop_judge_real_wire(
     }
     assert allowed.stdout.strip() == ""
     assert PRIVATE not in blocked.stdout + blocked.stderr + allowed.stdout + allowed.stderr
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "codex"])
+@pytest.mark.parametrize("route", ["direct_jev", "openrouter_jev"])
+@pytest.mark.parametrize("project_tier", ["block", "shadow"])
+def test_stop_batch_real_wire(  # noqa: PLR0915
+    wire: tuple[Path, Path, dict[str, str], TypeSafeServer, subprocess.Popen[str]],
+    harness: str,
+    route: str,
+    project_tier: str,
+) -> None:
+    home, project, env, server, daemon = wire
+    names = (
+        "stop-deferred-work",
+        "stop-missed-instruction",
+        "stop-recoverable-blocker",
+    )
+    source_dir = PLUGIN_ROOT / "examples" / "rules"
+    installed_dir = project / ".vaudeville" / "rules"
+    installed_dir.mkdir(parents=True)
+    prompts: dict[str, str] = {}
+    for name in names:
+        source = source_dir / f"{name}.yaml"
+        rule = yaml.safe_load(source.read_text())
+        assert rule["event"] == "Stop"
+        assert rule["outcomes"] == ["violation", "clean"]
+        prompts[name] = rule["prompt"]
+        shutil.copy2(source, installed_dir / source.name)
+
+    for _ in range(3):
+        promoted = subprocess.run(
+            [
+                str(Path(sys.executable).parent / "vaudeville"),
+                "promote",
+                "stop-missed-instruction",
+            ],
+            cwd=project,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert promoted.returncode == 0, promoted.stderr
+    assert (
+        yaml.safe_load((installed_dir / "stop-missed-instruction.yaml").read_text())["tier"]
+        == "block"
+    )
+    assert (
+        yaml.safe_load((installed_dir / "stop-deferred-work.yaml").read_text())["tier"] == "shadow"
+    )
+
+    server.batch_prompts = prompts
+    server.expected_model = "jev-1.14.0" if route == "direct_jev" else "typesafe/jev-1.14"
+    server.expected_path = ("" if route == "direct_jev" else "/api") + "/v1/systemone"
+    server.expected_provider = (
+        None
+        if route == "direct_jev"
+        else {
+            "only": ["typesafe/zdr"],
+            "allow_fallbacks": False,
+            "zdr": True,
+            "data_collection": "deny",
+        }
+    )
+    config = {
+        "stop_judge": {
+            "projects": [
+                {
+                    "root": str(project.resolve()),
+                    "route": route,
+                    "provider": {"key_env": "BDD_TYPESAFE_KEY"},
+                    "tier": project_tier,
+                    "global_instruction_excerpt": PRIVATE,
+                    "batch_rules": list(names),
+                }
+            ]
+        }
+    }
+    config_path = home / ".vaudeville" / "config"
+    config_path.parent.mkdir(exist_ok=True)
+    config_path.write_text(yaml.safe_dump(config))
+
+    def hook(event: str, **fields: object) -> subprocess.CompletedProcess[str]:
+        payload = {
+            "hook_event_name": event,
+            "cwd": str(project),
+            "session_id": "batch-wire-session",
+            "turn_id": "apply",
+            **fields,
+        }
+        result = subprocess.run(
+            [sys.executable, str(PLUGIN_ROOT / "hooks" / "runner.py"), "--harness", harness],
+            cwd=project,
+            env=env,
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert result.returncode == 0, result.stderr
+        assert daemon.poll() is None
+        assert server.errors == [], server.errors
+        return result
+
+    hook("UserPromptSubmit", prompt=APPLY)
+    hook(
+        "PostToolUse",
+        tool_name="Bash",
+        tool_input={"command": TOOL_PRIVATE},
+        tool_response="ok",
+    )
+    blocked = hook("Stop", last_assistant_message=FINAL)
+
+    assert len(server.requests) == 1
+    assert len(server.requests[0]["questions"]) == 3
+    if project_tier == "block":
+        assert json.loads(blocked.stdout) == {
+            "decision": "block",
+            "reason": (
+                "Apply the still-relevant instruction before stopping. "
+                "Do not override a newer instruction or a permission limit."
+            ),
+        }
+    else:
+        assert blocked.stdout.strip() == ""
+    logs_dir = home / ".vaudeville" / "logs"
+    events = [json.loads(line) for line in (logs_dir / "events.jsonl").read_text().splitlines()]
+    records = {event["rule"]: event for event in events if event["rule"] in names}
+    assert set(records) == set(names)
+    assert {name: record["outcome"] for name, record in records.items()} == {
+        "stop-deferred-work": "violation",
+        "stop-missed-instruction": "violation",
+        "stop-recoverable-blocker": "clean",
+    }
+    assert records["stop-deferred-work"]["action"] == "allow"
+    assert records["stop-deferred-work"]["downgrade"] == "tier:shadow"
+    assert records["stop-missed-instruction"]["action"] == (
+        "block" if project_tier == "block" else "allow"
+    )
+    assert records["stop-missed-instruction"]["tier"] == "block"
+    if project_tier == "shadow":
+        assert "tier:shadow" in records["stop-missed-instruction"]["downgrade"]
+    assert records["stop-recoverable-blocker"]["action"] == "allow"
+    assert {name: record["confidence"] for name, record in records.items()} == {
+        "stop-deferred-work": 0.91,
+        "stop-missed-instruction": 0.83,
+        "stop-recoverable-blocker": 0.77,
+    }
+    for path in logs_dir.iterdir():
+        if path.is_file():
+            content = path.read_text()
+            assert PRIVATE not in content
+            assert TOOL_PRIVATE not in content
+    assert PRIVATE not in blocked.stdout + blocked.stderr
+    assert TOOL_PRIVATE not in blocked.stdout + blocked.stderr

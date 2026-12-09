@@ -42,6 +42,15 @@ def _valid_confidence(value: object) -> float | None:
     return None
 
 
+def choice_confidence(probabilities: object, outcome: str, fallback: object) -> float | None:
+    """Prefer a valid probability for the selected outcome, then its reported confidence."""
+    if isinstance(probabilities, dict):
+        value = _valid_confidence(probabilities.get(outcome))
+        if value is not None:
+            return value
+    return _valid_confidence(fallback)
+
+
 def _confidence_from_provider_details(
     provider_details: dict[str, Any] | None, outcome: str
 ) -> float | None:
@@ -54,18 +63,12 @@ def _confidence_from_provider_details(
     if not isinstance(provider_details, dict):
         return None
     probabilities = provider_details.get("probabilities")
-    if isinstance(probabilities, dict):
-        outcome_probabilities = probabilities.get("outcome")
-        if isinstance(outcome_probabilities, dict):
-            value = _valid_confidence(outcome_probabilities.get(outcome))
-            if value is not None:
-                return value
     confidence = provider_details.get("confidence")
-    if isinstance(confidence, dict):
-        value = _valid_confidence(confidence.get("outcome"))
-        if value is not None:
-            return value
-    return None
+    return choice_confidence(
+        probabilities.get("outcome") if isinstance(probabilities, dict) else None,
+        outcome,
+        confidence.get("outcome") if isinstance(confidence, dict) else None,
+    )
 
 
 def build_decide_agent(rule: DecideRule, model: Model | str) -> Agent[None, Any]:

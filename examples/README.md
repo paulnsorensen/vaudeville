@@ -30,7 +30,7 @@ The shipped set is what survived. See `skills/rule-audit/SKILL.md` for the frame
 | [stop-missed-instruction](rules/stop-missed-instruction.yaml) | Stop | shadow | Ignoring an applicable instruction that the user has not superseded | Yes — follow the instruction |
 | [stop-recoverable-blocker](rules/stop-recoverable-blocker.yaml) | Stop | shadow | Stopping despite a specific, permitted alternative | Yes — try that alternative without exceeding permission |
 
-**What the rules can see:** An ordinary Stop rule sees only the final assistant reply. The paired examples in these files also show which request or instruction would change a verdict. Installing a rule does **not** give it that extra evidence or select a zero-data-retention route. The [opt-in prototype](../docs/prototypes/stop-judge.md) gets that evidence but currently asks for a single verdict. It does not automatically run the YAML files.
+**What the rules can see:** By default each Stop rule sees only the final assistant reply. To give selected rules the approved request and instruction context, list them in the project’s [Jev batch configuration](../docs/prototypes/stop-judge.md#batch-yaml-stop-rules-with-jev). They share one request but keep separate verdicts and tiers. Copying the YAML alone does not authorize sending extra evidence or select a zero-data-retention route.
 
 ## Tier model
 

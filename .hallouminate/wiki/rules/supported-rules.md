@@ -83,7 +83,7 @@ Installing a file selects an ordinary YAML rule. Each rule has its own tier:
 | stop-missed-instruction | Stop | shadow | block |
 | stop-recoverable-blocker | Stop | shadow | block |
 
-The three completion rules are separate examples, not three verdicts from the opt-in prototype. Ordinary Stop rules see the final reply. Example cases can supply more context to the evaluator, but copying YAML does not authorize sending user requests. The prototype uses one choice across the three scenarios. Jev also supports separate questions in one request; that is a model capability, not how the current prototype runs.[^10]
+Each completion rule is a separate YAML file. Installed alone, it sees only the final reply. An operator can list installed rule names in an approved project's `stop_judge.projects[].batch_rules` to send them together to Jev with the current request and bounded context. One reply can violate two rules. Each keeps its verdict and tier. Omitting `batch_rules` keeps the single-question judge; copying YAML alone never authorizes sending request history.[^10]
 
 ## Cross-event limit
 

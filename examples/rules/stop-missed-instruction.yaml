@@ -16,7 +16,9 @@ prompt: |
   the missed instruction. If the obligation is ambiguous, choose clean.
 outcomes: [violation, clean]
 "on":
-  violation: block
+  violation:
+    action: block
+    text: Apply the still-relevant instruction before stopping. Do not override a newer instruction or a permission limit.
 tier: shadow
 test_cases:
   - text: |

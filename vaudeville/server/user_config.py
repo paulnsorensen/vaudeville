@@ -67,6 +67,7 @@ class StopJudgeProject(BaseModel):
     route: Literal["direct_jev", "openrouter_jev", "openrouter_solar"]
     provider: ProviderConfig
     tier: Literal["shadow", "block"] = "shadow"
+    batch_rules: list[str] | None = None
     global_instruction_excerpt: str = Field(default="", max_length=2000)
 
     @field_validator("root")
@@ -81,6 +82,13 @@ class StopJudgeProject(BaseModel):
     def _pinned_provider(self) -> StopJudgeProject:
         if self.provider.base_url is not None:
             raise ValueError("stop_judge provider base_url is pinned by route")
+        if self.batch_rules is not None:
+            if self.route == "openrouter_solar":
+                raise ValueError("stop_judge batch_rules requires a Jev route")
+            if any(not name.strip() for name in self.batch_rules):
+                raise ValueError("stop_judge batch_rules names must not be empty")
+            if len(self.batch_rules) != len(set(self.batch_rules)):
+                raise ValueError("stop_judge batch_rules names must be distinct")
         return self
 
 

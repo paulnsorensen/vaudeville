@@ -1,13 +1,13 @@
 ---
 owner: paulnsorensen
-last_verified: 2026-10-12
+last_verified: 2026-12-09
 confidence: high
 ---
 # Supported rules
 
 Vaudeville supports two semantic rule types: decide and rewrite.
 Confidence gates, judgement, and escalation are behaviors within those types, not additional schema types.[^1]
-This page describes checkout revision 127ee2f, inspected on 2026-10-12.
+The core rule descriptions were verified at revision `127ee2f` on 2026-10-12. The Stop rule examples and the distinction from the opt-in judge were verified on 2026-12-09.
 
 ## Semantic rule types
 
@@ -71,20 +71,19 @@ Project rewrite rules require scoped, non-MCP tool matching.
 Rule files cannot carry command argv.[^8]
 Native structural hooks provide exact checks outside this semantic YAML schema.[^9]
 
-## Bundled rules and documentation drift
+## Bundled examples
 
-Supported examples have these actual YAML values.
+Installing a file selects an ordinary YAML rule. Each rule has its own tier:
 
 | Rule | Event | Actual tier | Intended violation action |
 | --- | --- | --- | --- |
 | git-gate | Stop | shadow | block |
 | deferral-detector | PreToolUse | warn | block |
+| stop-deferred-work | Stop | shadow | block |
+| stop-missed-instruction | Stop | shadow | block |
+| stop-recoverable-blocker | Stop | shadow | block |
 
-The examples README describes both rules as warn.
-The git-gate YAML instead sets shadow.
-The YAML and implementation control runtime behavior.[^10]
-Older examples prose also describes different log-tier behavior and global-rule overrides.
-This page follows the current implementation.
+The three completion rules are separate examples, not three verdicts from the opt-in prototype. Ordinary Stop rules see the final reply. Example cases can supply more context to the evaluator, but copying YAML does not authorize sending user requests. The prototype uses one choice across the three scenarios. Jev also supports separate questions in one request; that is a model capability, not how the current prototype runs.[^10]
 
 ## Cross-event limit
 
@@ -102,7 +101,7 @@ See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for unapproved 
 [^7]: vaudeville/rules/loader.py:107-130,146-181.
 [^8]: vaudeville/rules/models.py:193-230; vaudeville/rules/loader.py:172-180.
 [^9]: skills/add-hook/SKILL.md:16-25.
-[^10]: examples/rules/git-gate.yaml:70-73; examples/rules/deferral-detector.yaml:50-53; examples/README.md:3,41-47.
+[^10]: examples/README.md; examples/rules/; docs/prototypes/stop-judge.md; [TypeSafe (Jev), example](https://pydantic.dev/docs/ai/models/typesafe/#example).
 [^11]: vaudeville/server/hook/pipeline.py:142-152,530-560.
 
-_Source: Repository revision 127ee2f and cited primary documentation · Updated: 2026-10-12 · Supersedes: conflicting examples prose on tiers and global-rule ownership_
+_Sources: Repository revision `127ee2f` for the core rules; the linked YAML files and prototype guide for the Stop examples. Updated: 2026-12-09._

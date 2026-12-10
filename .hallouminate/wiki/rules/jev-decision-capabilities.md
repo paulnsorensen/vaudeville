@@ -1,6 +1,6 @@
 ---
 owner: paulnsorensen
-last_verified: 2026-10-12
+last_verified: 2026-12-09
 confidence: high
 ---
 # Jev decision capabilities
@@ -57,13 +57,16 @@ Counts, elapsed time, and verification exit codes should not become guesses abou
 The source also warns about literal instructions, conflicting criteria, and option-order effects.
 These are source constraints, not measured runtime accuracy in this research.
 
-## Stateful proposal boundary
+## Context available at Stop
 
-Jev decision capabilities can classify supplied event content or supplied history.
-Persistent obligations, resets, event ordering, and deadlines remain application design questions.
-The [stateful rule patterns](../ideas/stateful-rule-patterns.md) page records proposed extensions.
-No new output schema or cross-event engine is approved.
-No live Jev API call runs during this research.
+An ordinary Stop rule sees the final assistant message. “I have left the patch untouched” can mean that the agent ignored an edit request or that it followed a review-only request. Changing the model cannot recover that distinction. The opt-in Stop judge supplies the current request, limited prior requests, an operator-approved instruction excerpt and recent tool categories from the same session.[^3] The excerpt is not an automatic or complete reading of global AGENTS.md. A shell tool event does not prove that tests passed.
+
+By default, the context judge asks for one typed choice covering all three scenarios. To record overlapping violations, an operator can list installed Stop rules in the project's `batch_rules`. Vaudeville sends the bounded context once to Jev and applies each rule's verdict and tier separately. The project shadow tier prevents blocking but still sends evidence to Jev. A missing verdict cannot block. Neither mode adds persistent obligations to ordinary rules; see [stateful rule patterns](../ideas/stateful-rule-patterns.md).[^3]
+
+A routed Jev reply can name the dated build rather than the requested alias. The Stop trial requested `typesafe/jev-1.14` and received `typesafe/jev-1.14-20261014`. Check the provider, build and typed choice separately. If a check fails, record a missing verdict, not a model decision to allow Stop.[^4]
+
+[^4]: docs/prototypes/stop-judge.md:35-39; tests/bdd/jev_trial.py:5-6,15-36; tests/bdd/test_stop_judge_wire.py:88-124; scripts/smoke_stop_judge.py:89-94,103-120.
+[^3]: vaudeville/server/harness/claude_code.py:66-72; vaudeville/server/hook/stop_judge.py:67-74; tests/test_stop_judge_isolation.py:93-112; docs/prototypes/stop-judge.md:25-27.
 
 [^1]: vaudeville/server/agents/output_types.py:20-43; pyproject.toml:27-35; TypeSafeModel 2.47.0 class documentation and question mapping inspected on 2026-10-12.
 [^2]: vaudeville/rules/models.py:92-99; vaudeville/server/agents/rewrite.py:21-23,39-54.

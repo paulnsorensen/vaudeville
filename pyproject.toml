@@ -33,6 +33,7 @@ dependencies = [
     "pydantic>=2.13.5",
     "pydantic-ai-slim[typesafe,anthropic,openrouter]>=2.47.0",
     "pydantic-evals==2.47.0",
+    "typesafe-sdk>=0.7.1",
 ]
 
 [project.scripts]

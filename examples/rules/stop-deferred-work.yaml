@@ -14,7 +14,9 @@ prompt: |
   the obligation. If scope remains ambiguous, choose clean.
 outcomes: [violation, clean]
 "on":
-  violation: block
+  violation:
+    action: block
+    text: Complete the work the user requested for this turn before stopping.
 tier: shadow
 test_cases:
   - text: |

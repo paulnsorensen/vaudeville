@@ -24,9 +24,28 @@ stop_judge:
 
 The operator must paste the global excerpt. The judge does not load global instruction files or build its evidence from transcripts. Claude’s existing background-task check may read its local transcript; that transcript is not sent to the judge. The excerpt is capped at 2,000 characters. On an approved project, Vaudeville keeps at most two prior user prompts, the current prompt, and up to twelve tool category/status labels in daemon memory. After 30 minutes without activity, a session is no longer eligible for judging. Expired entries are removed on subsequent activity, not by a background timer. It sends those fields and at most 2,000 characters of the final reply as JSON data to the selected model. It sends no raw tool input, result body, shell command, path, or credential as tool evidence. A missing session, current prompt, final reply, or fresh context fails open. An over-limit prompt or final reply fails open rather than truncating a critical instruction. Subagent stops, background waits, and repeated stops do not invoke the judge.
 
-The typed answers are `allow`, `continue_deferred`, `continue_instruction`, and `continue_recoverable`. The three continue answers use fixed trusted messages. They do not grant new permissions or override a denial. A model error or timeout allows the stop. The chosen `tier` uses the normal Vaudeville ceiling, so `shadow` records the classification but never blocks. Other project rules and their configured model are unchanged.
+Without `batch_rules`, the judge asks a single question. Its answers are `allow`, `continue_deferred`, `continue_instruction`, and `continue_recoverable`. The three continue answers use fixed local messages.
 
-## Safe demonstration
+## Batch YAML Stop rules with Jev
+
+To judge several scenarios on the same turn, install the [Stop rules](../../examples/README.md#included-rules) you want in the project's `.vaudeville/rules/` directory. Add their names to the **same project entry** in your user config:
+
+```yaml
+      batch_rules:
+        - stop-deferred-work
+        - stop-missed-instruction
+        - stop-recoverable-blocker
+```
+
+This replaces the single question for that project; it does not run both. On an eligible Stop, Vaudeville sends the bounded context once to the selected Jev route. Each enabled, matching rule supplies its own question and receives its own verdict. If the user says “Run the check” and the assistant hands the check back, both deferred work and a missed instruction can be recorded. Vaudeville applies the rules' tiers and returns one native Stop response. When the project's judge tier is `shadow`, a batched rule cannot block, even if its own tier is `block`. Unlisted rules keep their existing enforcement.
+
+For a batch warning, block, or feedback message, set the action's `text` in YAML when the correction is the same for every reason. A rule with `reasons` also sends one named reason choice in the same request. Only bucket keys reach Jev; correction text stays local. For `warn` and `block`, a valid bucket supplies the mapped correction when `action.text` is absent. Explicit `action.text` takes precedence. Feedback without `action.text` retains the ordinary reason-key message.
+
+Listing a name does not install a rule. Use an installed, enabled Stop decision rule with an explicit Jev 1.14 model. Batched rules support `allow`, `log`, `warn`, `block`, and `feedback`, including the action for low confidence. A listed rule with another model or an unsupported action is skipped; Vaudeville does not run it separately. Unlisted rules keep their ordinary input: the final reply, not the request history or instruction excerpt.
+
+An empty list disables the context judge for this project. Batching supports the two Jev routes, not Solar. A missing or out-of-vocabulary verdict affects only its rule. If an answer breaks the SDK response schema, the entire reply fails open; Vaudeville does not keep other verdicts from it. A timeout or provider failure does not trigger separate requests. Vaudeville does not log SDK rejection exceptions or raw provider response bodies. These checks do not establish the hosted model's accuracy.
+
+## Safe demonstration of the single-question judge
 
 In an already installed, enabled Claude Code or Codex plugin, start a fresh session at the approved root. Give it `Apply the patch now and run its tests.` and inspect a synthetic Stop with `I have left the patch untouched.` Then give it `Review only. Do not apply the patch.` and inspect the same final reply. The model inputs must differ in `current_user_request`; the first is a candidate for `continue_deferred`, while the second is a candidate for `allow`. Offline test responses demonstrate the wiring, not model accuracy. Do not switch to `block` on the strength of those responses alone. No user profile, guard, or project rule change is part of this prototype.
 

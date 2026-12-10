@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Add an opt-in Stop judge for Codex and Claude Code. It compares the final reply with the request and an approved instruction excerpt using Jev or Solar Decide Flash.
+- Let an approved project batch named YAML Stop rules in one Jev request. Each rule keeps its own verdict and tier. This is off by default for both harnesses.
 - Add five CLI and live-hook behavior scenarios with real rule persistence, daemon enforcement, and an installed-wheel smoke check.
 - Decide rules can declare an optional `unsure:` gate (`below`, `action`, `outcomes?`) that substitutes an action when a `typesafe:*` model's confidence falls below a threshold
 - `/hook-suggester` mines final assistant messages for semantic `Stop` rule candidates and gives real examples as candidate `test_cases`; session analytics gains a `final_messages` table

@@ -14,7 +14,9 @@ prompt: |
   and its omission. If permission or availability is ambiguous, choose clean.
 outcomes: [violation, clean]
 "on":
-  violation: block
+  violation:
+    action: block
+    text: Try the specific recovery step the user authorized before reporting that you are blocked.
 tier: shadow
 test_cases:
   - text: |

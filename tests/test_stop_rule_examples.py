@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import shutil
 from pathlib import Path
 
+import httpx2
 import pytest
 import yaml
+from pydantic_ai.models.typesafe import TypeSafeModel
+from pydantic_ai.providers.typesafe import TypeSafeProvider
 
 from vaudeville.rules import DecideRule, load_rule_file, load_rules_layered
-from vaudeville.server.agents import DecideResult
+from vaudeville.server.agents import DecideResult, build_decide_agent
 from vaudeville.server.hook import handle_hook_request
 from vaudeville.server.user_config import UserConfig
 
@@ -110,3 +115,40 @@ def test_stop_example_is_independent_decide_rule(
     )
     assert seen == [(name, reply)]
     assert result == {"stdout": "", "exit_code": 0}
+
+
+@pytest.mark.parametrize("name", _NAMES)
+def test_ordinary_jev_example_still_asks_only_for_the_outcome(name: str) -> None:
+    rule = load_rule_file(_EXAMPLES / f"{name}.yaml")
+    assert isinstance(rule, DecideRule)
+    calls = 0
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        assert set(json.loads(request.content)["questions"]) == {"outcome"}
+        return httpx2.Response(
+            200,
+            json={
+                "model": "jev-1.14.0",
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+                "answers": {
+                    "outcome": {
+                        "type": "choice",
+                        "choice": "clean",
+                        "confidence": 0.9,
+                        "probabilities": {"clean": 0.9, "violation": 0.1},
+                    }
+                },
+            },
+        )
+
+    async def run() -> str:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(reply)) as http:
+            provider = TypeSafeProvider(api_key="synthetic", http_client=http)
+            agent = build_decide_agent(rule, TypeSafeModel("jev-1.14.0", provider=provider))
+            result = await agent.run("The requested check passed.")
+            return str(result.output.outcome)
+
+    assert asyncio.run(run()) == "clean"
+    assert calls == 1

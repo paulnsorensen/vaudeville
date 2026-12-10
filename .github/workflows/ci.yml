@@ -25,7 +25,7 @@ jobs:
 
       - run: uv python install
 
-      - run: uv sync --group dev
+      - run: uv sync --locked --group dev
 
       - name: Lint
         run: uv run ruff check .
@@ -36,17 +36,14 @@ jobs:
       - name: Type check
         run: uv run mypy vaudeville/
 
+      - name: Dead code (vulture)
+        run: uv run vulture
+
   test:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            uv-sync-args: "--group dev --group gguf"
-          - os: macos-15
-            uv-sync-args: "--group dev --group mlx"
-          - os: ubuntu-24.04-arm
-            uv-sync-args: "--group dev --group gguf"
+        os: [ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -58,10 +55,17 @@ jobs:
 
       - run: uv python install
 
-      - run: uv sync ${{ matrix.uv-sync-args }}
+      - run: uv sync --locked --group dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       - name: Run tests
-        run: uv run pytest
+        run: uv run --locked pytest
+
+      - name: Smoke-test the installed wheel
+        run: uv run --locked python scripts/smoke_wheel.py
 
   smoke:
     strategy:

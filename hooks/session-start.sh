@@ -7,23 +7,6 @@ set -euo pipefail
 
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 
-# --- Architecture detection ---
-ARCH=$(uname -m)
-OS=$(uname -s)
-
-if [[ "$OS" == "Darwin" && "$ARCH" == "arm64" ]]; then
-  BACKEND="mlx"
-  DEP_GROUP="mlx"
-  MODEL_CACHE="${HOME}/.cache/huggingface/hub/models--mlx-community--Phi-4-mini-instruct-4bit"
-elif [[ "$ARCH" == "x86_64" || "$ARCH" == "aarch64" ]]; then
-  BACKEND="gguf"
-  DEP_GROUP="gguf"
-  MODEL_CACHE="${HOME}/.cache/huggingface/hub/models--microsoft--Phi-4-mini-instruct-gguf"
-else
-  echo "[vaudeville] Unsupported platform: ${OS}/${ARCH} — skipping daemon" >&2
-  exit 0
-fi
-
 # Always read stdin (Claude Code sends JSON; not reading causes SIGPIPE)
 cat > /dev/null
 
@@ -34,8 +17,20 @@ if ! command -v uv &>/dev/null; then
 fi
 
 # Per-UID runtime directory (0700) prevents other users from intercepting socket
-RUNTIME_DIR="/tmp/vaudeville-$(id -u)"
+# VAUDEVILLE_RUNTIME_DIR overrides the default (used by tests)
+RUNTIME_DIR="${VAUDEVILLE_RUNTIME_DIR:-/tmp/vaudeville-$(id -u)}"
 mkdir -m 0700 "${RUNTIME_DIR}" 2>/dev/null || true
+# A symlink or a dir that another uid owns can capture the socket. The sticky
+# bit on /tmp stops us from removing it, so fail open with a clear message.
+# Hook stderr is hidden on exit 0, so tell the user through systemMessage.
+if [ -L "${RUNTIME_DIR}" ] || [ ! -d "${RUNTIME_DIR}" ] || [ ! -O "${RUNTIME_DIR}" ]; then
+  MESSAGE="[vaudeville] ${RUNTIME_DIR} is not a directory owned by uid $(id -u) — daemon not started. Remove it, then start a new session."
+  echo "${MESSAGE}" >&2
+  printf '{"systemMessage": "%s"}\n' "${MESSAGE//\"/\\\"}"
+  exit 0
+fi
+# Clients refuse a dir that others can access, so tighten one we already own.
+chmod 0700 "${RUNTIME_DIR}"
 
 SOCKET_PATH="${RUNTIME_DIR}/vaudeville.sock"
 PID_FILE="${RUNTIME_DIR}/vaudeville.pid"
@@ -49,14 +44,17 @@ export_socket_path() {
   fi
 }
 
-# Check if model cache exists
-if [ ! -d "${MODEL_CACHE}" ]; then
-  echo "[vaudeville] Model not downloaded (${BACKEND}). Run /vaudeville:setup to download it." >&2
-  exit 0
+# Compute current version stamp from the manifest (always present, even on
+# a marketplace/non-git install) plus the git rev when one exists (finer
+# staleness detection for a local dev checkout).
+MANIFEST_VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${PLUGIN_ROOT}/.claude-plugin/plugin.json" 2>/dev/null | head -1 || true)
+MANIFEST_VERSION="${MANIFEST_VERSION:-unknown}"
+GIT_REV=$(git -C "${PLUGIN_ROOT}" rev-parse HEAD 2>/dev/null || echo "")
+if [ -n "${GIT_REV}" ]; then
+  CURRENT_VERSION="${MANIFEST_VERSION}+${GIT_REV}"
+else
+  CURRENT_VERSION="${MANIFEST_VERSION}"
 fi
-
-# Compute current version stamp
-CURRENT_VERSION=$(git -C "${PLUGIN_ROOT}" rev-parse HEAD 2>/dev/null || echo "unknown")
 
 # Check if daemon is already running
 if [ -f "${PID_FILE}" ]; then
@@ -102,16 +100,45 @@ fi
 cleanup_spawn_lock() { rm -rf "${SPAWN_LOCK}" 2>/dev/null; }
 trap cleanup_spawn_lock EXIT
 
-# Spawn daemon with platform-appropriate backend and deps
-nohup uv run --project "${PLUGIN_ROOT}" --group "${DEP_GROUP}" \
+# Rotate log if larger than 50 MB (keeps one rotated sibling as .log.1)
+if [ -f "${LOG_FILE}" ]; then
+  _log_size=$(wc -c < "${LOG_FILE}")
+  if [ "${_log_size}" -gt $((50 * 1024 * 1024)) ]; then
+    mv "${LOG_FILE}" "${LOG_FILE}.1"
+    echo "[vaudeville] Log rotated (was ${_log_size} bytes) — old log at ${LOG_FILE}.1" >&2
+  fi
+fi
+
+# Keep the uv-managed venv in CLAUDE_PLUGIN_DATA (persists across plugin
+# updates) rather than PLUGIN_ROOT (churns on every update). Falls back to
+# uv's own default project-local venv when CLAUDE_PLUGIN_DATA is not set.
+if [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
+  export UV_PROJECT_ENVIRONMENT="${CLAUDE_PLUGIN_DATA}/venv"
+fi
+
+# Spawn daemon
+nohup uv run --project "${PLUGIN_ROOT}" \
   python -m vaudeville.server \
   --socket "${SOCKET_PATH}" \
   --pid-file "${PID_FILE}" \
-  --backend "${BACKEND}" \
   >> "${LOG_FILE}" 2>&1 &
 DAEMON_PID=$!
-disown "${DAEMON_PID}"
+disown "${DAEMON_PID}" 2>/dev/null || true
 
-echo "[vaudeville] Daemon spawned (${BACKEND}, PID ${DAEMON_PID}, socket ${SOCKET_PATH})" >&2
+echo "[vaudeville] Daemon spawned (PID ${DAEMON_PID}, socket ${SOCKET_PATH})" >&2
+
+# Poll for socket to appear (30 x 0.1s = 3s) — detect silent spawn failures
+_socket_up=0
+for _ in $(seq 1 30); do
+  if [ -S "${SOCKET_PATH}" ]; then
+    _socket_up=1
+    break
+  fi
+  sleep 0.1
+done
+if [ "${_socket_up}" -eq 0 ]; then
+  echo "[vaudeville] WARNING: daemon did not come up within 3s — check ${LOG_FILE} for errors" >&2
+fi
+
 export_socket_path
 exit 0

@@ -4,19 +4,9 @@ set dotenv-load := true
 @default:
     just --list
 
-# Install dependencies (MLX on Apple Silicon, gguf everywhere else incl. Linux aarch64)
+# Install dependencies
 install:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    os=$(uname -s)
-    arch=$(uname -m)
-    if [[ "$os" == "Darwin" && "$arch" == "arm64" ]]; then
-        echo "Apple Silicon detected — installing with mlx backend"
-        uv sync --group dev --group mlx
-    else
-        echo "${os}/${arch} detected — installing with gguf backend"
-        uv sync --group dev --group gguf
-    fi
+    uv sync --group dev
 
 # Run the full test suite
 test *args:
@@ -30,10 +20,10 @@ coverage *args:
         --cov-config=pyproject.toml {{args}}
 
 # Run all quality checks (format, lint, type)
-check: fmt-check lint type-check
+check: fmt-check lint type-check vulture
     @echo "All checks passed ✓"
 
-# Full validation pipeline (rtk-wrapped). Agents MUST run this before completion.
+# Full validation pipeline. Agents MUST run this before completion.
 build:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -42,13 +32,15 @@ build:
         base="main"
     fi
     echo "→ autoformat (ruff format)"
-    uv run rtk ruff format .
+    uv run ruff format .
     echo "→ lint with autofix (ruff check --fix)"
-    uv run rtk ruff check --fix .
+    uv run ruff check --fix .
     echo "→ typecheck (mypy --strict)"
-    uv run rtk mypy --strict vaudeville/ tests/
+    uv run mypy --strict vaudeville/ tests/
+    echo "→ dead code (vulture)"
+    uv run vulture
     echo "→ tests + coverage (xml + term)"
-    uv run rtk pytest \
+    uv run pytest \
         --cov=vaudeville \
         --cov-config=pyproject.toml \
         --cov-report=xml:coverage.xml \
@@ -82,21 +74,16 @@ fmt-check:
 type-check:
     uv run mypy --strict vaudeville/ tests/
 
+# Run vulture dead-code check (config in pyproject.toml)
+vulture:
+    uv run vulture
+
 # Install `vaudeville` CLI to ~/.local/bin via uv tool (no shell rc modifications)
 install-cli:
     #!/usr/bin/env bash
     set -euo pipefail
-    os=$(uname -s)
-    arch=$(uname -m)
-    if [[ "$os" == "Darwin" && "$arch" == "arm64" ]]; then
-        backend="mlx"
-        with_args=(--with "mlx-lm>=0.31.0,<0.32")
-    else
-        backend="gguf"
-        with_args=(--with "llama-cpp-python>=0.3.4" --with "huggingface-hub>=0.24.0")
-    fi
-    echo "Installing vaudeville CLI (backend: $backend)..."
-    uv tool install --force "${with_args[@]}" .
+    echo "Installing vaudeville CLI..."
+    uv tool install --force .
     bin_dir="${HOME}/.local/bin"
     if [[ ":${PATH}:" == *":${bin_dir}:"* ]]; then
         echo "✓ vaudeville installed. ${bin_dir} is already on PATH."
@@ -116,28 +103,9 @@ install-cli:
     echo ""
     echo "   Or run \`uv tool update-shell\` to let uv patch it for you."
 
-# One-time model download (~2.4 GB; MLX on Apple Silicon, gguf everywhere else)
-setup:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    os=$(uname -s)
-    arch=$(uname -m)
-    if [[ "$os" == "Darwin" && "$arch" == "arm64" ]]; then
-        echo "Apple Silicon detected — syncing mlx backend"
-        uv sync --group mlx
-    else
-        echo "${os}/${arch} detected — syncing gguf backend"
-        uv sync --group gguf
-    fi
-    uv run python -m vaudeville.setup
-
 # Run the eval harness on all rules
 eval:
     uv run python -m vaudeville.eval
-
-# Run eval with cross-validation
-eval-cv:
-    uv run python -m vaudeville.eval --cross-validate
 
 # Run eval for a specific rule (e.g., `just eval-rule violation-detector`)
 eval-rule rule:
@@ -145,7 +113,17 @@ eval-rule rule:
 
 # Calibrate threshold for a rule (e.g., `just eval-calibrate violation-detector`)
 eval-calibrate rule:
-    VAUDEVILLE_SKIP=1 uv run python -m vaudeville.eval --calibrate {{rule}}
+    VAUDEVILLE_SKIP=1 uv run python -m vaudeville.eval --calibrate --rule {{rule}}
+
+# Validate the Claude Code plugin manifests (skips if `claude` CLI is absent)
+plugin-validate:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if ! command -v claude &>/dev/null; then
+        echo "claude CLI not found — skipping plugin validation"
+        exit 0
+    fi
+    claude plugin validate --strict .
 
 # Clean build and test artifacts
 clean:

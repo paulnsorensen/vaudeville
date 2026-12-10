@@ -1,15 +1,17 @@
-"""Vaudeville inference daemon.
+"""Vaudeville daemon.
 
-Loads model once, serves classify requests over Unix socket.
-Self-terminates after idle timeout.
+Serves hook requests over Unix socket. Self-terminates after idle timeout.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import fcntl
+import json
 import logging
 import os
+import pathlib
 import signal
 import socket
 import subprocess
@@ -20,7 +22,6 @@ from dataclasses import dataclass
 from ..core.paths import VERSION_FILE, ensure_runtime_dir
 from ._handlers import handle_request
 from .event_log import EventLogger
-from .inference import InferenceBackend
 
 __all__ = ["DaemonConfig", "VaudevilleDaemon", "acquire_pid_lock"]
 
@@ -44,10 +45,8 @@ logger = logging.getLogger(__name__)
 
 
 def _close_fd_safely(fd: int) -> None:
-    try:
+    with contextlib.suppress(OSError):
         os.close(fd)
-    except OSError:
-        pass
 
 
 def acquire_pid_lock(pid_file: str) -> int | None:
@@ -98,14 +97,12 @@ def _read_message(conn: socket.socket) -> bytes:
 class VaudevilleDaemon:
     def __init__(
         self,
-        backend: InferenceBackend,
         config: DaemonConfig,
         pid_fd: int | None = None,
         event_logger: EventLogger | None = None,
     ) -> None:
-        self._backend = backend
         self.config = config
-        self._backend_lock = threading.Lock()
+        self._request_lock = threading.Lock()
         self._last_request = time.monotonic()
         self._stop_event = threading.Event()
         self._pid_fd: int | None = pid_fd
@@ -136,10 +133,8 @@ class VaudevilleDaemon:
         self._write_version_stamp()
 
         server_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            os.unlink(self.config.socket_path)
-        except (FileNotFoundError, PermissionError):
-            pass
+        with contextlib.suppress(FileNotFoundError, PermissionError):
+            pathlib.Path(self.config.socket_path).unlink()
         server_socket.bind(self.config.socket_path)
         server_socket.listen(16)
         server_socket.settimeout(1.0)
@@ -155,16 +150,15 @@ class VaudevilleDaemon:
 
     def _accept_loop(self, server_socket: socket.socket) -> None:
         while not self._stop_event.is_set():
-            idle = time.monotonic() - self._last_request
+            with self._request_lock:
+                idle = time.monotonic() - self._last_request
             if idle > IDLE_TIMEOUT:
                 logger.info("Idle timeout — shutting down")
                 break
             try:
                 conn, _ = server_socket.accept()
-                threading.Thread(
-                    target=self._handle_client, args=(conn,), daemon=True
-                ).start()
-            except socket.timeout:
+                threading.Thread(target=self._handle_client, args=(conn,), daemon=True).start()
+            except TimeoutError:
                 continue
 
     def _handle_client(self, conn: socket.socket) -> None:
@@ -173,14 +167,12 @@ class VaudevilleDaemon:
             t0 = time.monotonic()
             data = _read_message(conn)
 
-            with self._backend_lock:
-                response = handle_request(
-                    bytes(data), self._backend, self._event_logger
-                )
+            response = handle_request(bytes(data), self._event_logger)
             conn.sendall(response)
             elapsed_ms = (time.monotonic() - t0) * 1000
             logger.info("Request handled in %.1fms", elapsed_ms)
-            self._last_request = time.monotonic()
+            with self._request_lock:
+                self._last_request = time.monotonic()
         except Exception as exc:
             logger.error("Client handler error: %s", exc)
         finally:
@@ -199,7 +191,23 @@ class VaudevilleDaemon:
             elif count > THREAD_WARN:
                 logger.warning("Thread count %d exceeds warning threshold", count)
 
+    def _read_manifest_version(self) -> str:
+        """The plugin.json `version`, present even on a marketplace install
+        that has no git checkout (AC gap 4).
+        """
+        manifest_path = pathlib.Path(self.config.plugin_root) / ".claude-plugin" / "plugin.json"
+        try:
+            with manifest_path.open() as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return "unknown"
+        if not isinstance(data, dict):
+            return "unknown"
+        version = data.get("version")
+        return version if isinstance(version, str) and version else "unknown"
+
     def _write_version_stamp(self) -> None:
+        manifest_version = self._read_manifest_version()
         try:
             result = subprocess.run(
                 ["git", "rev-parse", "HEAD"],
@@ -208,11 +216,12 @@ class VaudevilleDaemon:
                 text=True,
                 timeout=5,
             )
-            stamp = result.stdout.strip() if result.returncode == 0 else "unknown"
+            git_rev = result.stdout.strip() if result.returncode == 0 else ""
         except (OSError, subprocess.TimeoutExpired):
-            stamp = "unknown"
+            git_rev = ""
+        stamp = f"{manifest_version}+{git_rev}" if git_rev else manifest_version
         try:
-            with open(self.config.version_file, "w") as f:
+            with pathlib.Path(self.config.version_file).open("w") as f:
                 f.write(stamp + "\n")
         except OSError:
             logger.warning("Could not write version stamp")
@@ -228,7 +237,5 @@ class VaudevilleDaemon:
             self.config.pid_file,
             self.config.version_file,
         ):
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
+            with contextlib.suppress(FileNotFoundError):
+                pathlib.Path(path).unlink()

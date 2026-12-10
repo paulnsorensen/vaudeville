@@ -106,6 +106,21 @@ Assistant messages where Claude stopped generating.
 | cwd | VARCHAR | Working directory |
 | gitBranch | VARCHAR | Git branch |
 
+### `final_messages`
+The last assistant text of each turn, as a Stop rule sees it. Excludes
+sidechain (subagent) entries and turns with no text.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| sessionId | VARCHAR | Session identifier |
+| timestamp | VARCHAR | ISO timestamp of the final message |
+| cwd | VARCHAR | Working directory |
+| gitBranch | VARCHAR | Git branch |
+| text | VARCHAR | Joined text blocks of the final message |
+| turn_start | VARCHAR | Timestamp of the previous final message in the session ('' for the first) |
+
+Tool calls of a turn have `turn_start < tool_uses.timestamp <= timestamp`.
+
 ### `agent_spawns`
 Subset of tool_uses for Agent calls.
 
@@ -324,6 +339,41 @@ FROM tool_uses
 WHERE timestamp::DATE >= CURRENT_DATE - INTERVAL '14' DAY
 GROUP BY day, hour
 ORDER BY day DESC, hour;
+```
+
+### Filter by project cwd
+Restrict any query to a single project by matching `cwd LIKE '%<keyword>%'`.
+Substitute `<keyword>` with a fragment of the project's working directory
+(e.g. `vaudeville`, `port-louis`). This is the same pattern
+`vaudeville.analytics.query_session_patterns(project_filter=...)` uses.
+
+```sql
+-- Top bash commands scoped to one project
+SELECT bash_cmd, count(*) AS uses
+FROM tool_uses
+WHERE tool_name = 'Bash'
+  AND bash_cmd IS NOT NULL
+  AND cwd LIKE '%vaudeville%'
+GROUP BY bash_cmd
+ORDER BY uses DESC
+LIMIT 10;
+
+-- Top tool uses scoped to one project
+SELECT tool_name, count(*) AS uses
+FROM tool_uses
+WHERE cwd LIKE '%vaudeville%'
+GROUP BY tool_name
+ORDER BY uses DESC
+LIMIT 10;
+
+-- Permission denials scoped to one project (join through sessions.project)
+SELECT pd.content, count(*) AS cnt
+FROM permission_denials pd
+JOIN sessions s ON pd.sessionId = s.sessionId
+WHERE s.project LIKE '%vaudeville%'
+GROUP BY pd.content
+ORDER BY cnt DESC
+LIMIT 5;
 ```
 
 ## Pre-built query scripts

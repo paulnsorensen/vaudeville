@@ -1,12 +1,11 @@
 {
-  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "paulnsorensen",
   "owner": {
     "name": "Paul Sorensen",
     "url": "https://github.com/paulnsorensen"
   },
   "metadata": {
-    "description": "SLM-powered semantic hook enforcement for Claude Code",
+    "description": "pydantic-ai-powered semantic hook enforcement for Claude Code",
     "license": "MIT",
     "repository": "https://github.com/paulnsorensen/vaudeville",
     "homepage": "https://github.com/paulnsorensen/vaudeville"
@@ -14,8 +13,12 @@
   "plugins": [
     {
       "name": "vaudeville",
-      "source": "./",
-      "description": "SLM-powered semantic hook enforcement — classifies AI output against YAML rules using local Phi-4-mini inference",
+      "source": {
+        "source": "github",
+        "repo": "paulnsorensen/vaudeville",
+        "ref": "main"
+      },
+      "description": "pydantic-ai-powered semantic hook enforcement — classifies AI output against YAML rules using a configurable hosted LLM provider",
       "category": "development",
       "tags": ["hooks", "enforcement", "slm", "quality-gates"],
       "author": {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import pathlib
 import socket
 import sys
 import tempfile
@@ -12,8 +13,9 @@ import threading
 import time
 from typing import Any
 
-from vaudeville.server.daemon import DaemonConfig, VaudevilleDaemon
+import pytest
 
+from vaudeville.server.daemon import DaemonConfig, VaudevilleDaemon
 
 # ---------------------------------------------------------------------------
 # client.py contract
@@ -42,9 +44,23 @@ class TestClientSocketPath:
         from vaudeville.core.paths import SOCKET_PATH
 
         expected = f"/tmp/vaudeville-{os.getuid()}/vaudeville.sock"
-        assert SOCKET_PATH == expected, (
-            f"SOCKET_PATH is {SOCKET_PATH!r}, expected {expected!r}"
-        )
+        assert expected == SOCKET_PATH, f"SOCKET_PATH is {SOCKET_PATH!r}, expected {expected!r}"
+
+    def test_runtime_dir_without_getuid_uses_temp_dir(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Hosts without os.getuid (Windows) import paths without raising."""
+        import vaudeville.core.paths as paths_module
+
+        try:
+            with monkeypatch.context() as patched:
+                patched.delattr(os, "getuid")
+                runtime_dir = importlib.reload(paths_module).RUNTIME_DIR
+        finally:
+            importlib.reload(paths_module)
+
+        assert runtime_dir == str(pathlib.Path(tempfile.gettempdir()) / "vaudeville")
+        assert paths_module.RUNTIME_DIR == f"/tmp/vaudeville-{os.getuid()}"
 
     def test_SOCKET_PATH_is_a_string(self) -> None:
         from vaudeville.core.paths import SOCKET_PATH
@@ -87,8 +103,7 @@ class TestVaudevilleClientNoArgs:
             )
         ]
         assert len(params) == 0, (
-            f"VaudevilleClient.__init__ has required parameters: "
-            f"{[p.name for p in params]}"
+            f"VaudevilleClient.__init__ has required parameters: {[p.name for p in params]}"
         )
 
     def test_client_uses_fixed_socket_path_internally(self) -> None:
@@ -100,17 +115,15 @@ class TestVaudevilleClientNoArgs:
         # The internal socket path should match the module-level constant
         assert client._socket_path == SOCKET_PATH
 
-    def test_client_classify_fails_open_on_missing_socket(self) -> None:
+    def test_client_hook_fails_open_on_missing_socket(self) -> None:
         """Fail-open semantics must still hold with no-arg constructor."""
         from vaudeville.core.client import VaudevilleClient
 
         with tempfile.TemporaryDirectory() as td:
             client = VaudevilleClient()
             client._socket_path = os.path.join(td, "nonexistent.sock")
-            result = client.classify("test prompt")
-            assert result is None, (
-                "classify() must return None when daemon is unavailable (fail-open)"
-            )
+            result = client.hook({"op": "hook"})
+            assert result is None, "hook() must return None when daemon is unavailable (fail-open)"
 
 
 # ---------------------------------------------------------------------------
@@ -123,9 +136,7 @@ class TestDaemonConstants:
         """Idle timeout must be 1 hour (3600 seconds)."""
         from vaudeville.server.daemon import IDLE_TIMEOUT
 
-        assert IDLE_TIMEOUT == 3600, (
-            f"IDLE_TIMEOUT is {IDLE_TIMEOUT}, expected 3600 (1 hour)"
-        )
+        assert IDLE_TIMEOUT == 3600, f"IDLE_TIMEOUT is {IDLE_TIMEOUT}, expected 3600 (1 hour)"
 
     def test_VERSION_FILE_constant_exists(self) -> None:
         """daemon.py must export VERSION_FILE constant."""
@@ -140,9 +151,7 @@ class TestDaemonConstants:
         from vaudeville.core.paths import VERSION_FILE
 
         expected = f"/tmp/vaudeville-{os.getuid()}/vaudeville.version"
-        assert VERSION_FILE == expected, (
-            f"VERSION_FILE is {VERSION_FILE!r}, expected {expected!r}"
-        )
+        assert expected == VERSION_FILE, f"VERSION_FILE is {VERSION_FILE!r}, expected {expected!r}"
 
     def test_VERSION_FILE_is_a_string(self) -> None:
         from vaudeville.core.paths import VERSION_FILE
@@ -158,12 +167,8 @@ class TestVersionStamp:
         socket_path: str,
         pid_file: str,
     ) -> VaudevilleDaemon:
-        from conftest import MockBackend
-
         plugin_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        return VaudevilleDaemon(
-            MockBackend(), DaemonConfig(socket_path, pid_file, plugin_root)
-        )
+        return VaudevilleDaemon(DaemonConfig(socket_path, pid_file, plugin_root))
 
     def test_version_file_written_after_pid_lock(self) -> None:
         """serve() must write VERSION_FILE once the PID lock is acquired."""
@@ -177,11 +182,11 @@ class TestVersionStamp:
             suffix=".pid", dir=tempfile.gettempdir(), delete=False
         ) as f:
             pid_file = f.name
-        os.unlink(socket_path)
+        pathlib.Path(socket_path).unlink()
 
         # Clean slate — remove version file if leftover from a previous run
         try:
-            os.unlink(VERSION_FILE)
+            pathlib.Path(VERSION_FILE).unlink()
         except FileNotFoundError:
             pass
 
@@ -203,7 +208,7 @@ class TestVersionStamp:
             raise RuntimeError("Daemon socket never became ready")
 
         try:
-            assert os.path.exists(VERSION_FILE), (
+            assert pathlib.Path(VERSION_FILE).exists(), (
                 f"VERSION_FILE {VERSION_FILE!r} was not written during serve()"
             )
         finally:
@@ -222,10 +227,10 @@ class TestVersionStamp:
             suffix=".pid", dir=tempfile.gettempdir(), delete=False
         ) as f:
             pid_file = f.name
-        os.unlink(socket_path)
+        pathlib.Path(socket_path).unlink()
 
         try:
-            os.unlink(VERSION_FILE)
+            pathlib.Path(VERSION_FILE).unlink()
         except FileNotFoundError:
             pass
 
@@ -243,8 +248,8 @@ class TestVersionStamp:
                 time.sleep(0.05)
 
         try:
-            if os.path.exists(VERSION_FILE):
-                content = open(VERSION_FILE).read().strip()
+            if pathlib.Path(VERSION_FILE).exists():
+                content = pathlib.Path(VERSION_FILE).open().read().strip()
                 assert content != "", "VERSION_FILE exists but is empty"
         finally:
             daemon._stop_event.set()
@@ -262,10 +267,10 @@ class TestVersionStamp:
             suffix=".pid", dir=tempfile.gettempdir(), delete=False
         ) as f:
             pid_file = f.name
-        os.unlink(socket_path)
+        pathlib.Path(socket_path).unlink()
 
         try:
-            os.unlink(VERSION_FILE)
+            pathlib.Path(VERSION_FILE).unlink()
         except FileNotFoundError:
             pass
 
@@ -287,28 +292,24 @@ class TestVersionStamp:
         daemon._stop_event.set()
         thread.join(timeout=5)
 
-        assert not os.path.exists(VERSION_FILE), (
+        assert not pathlib.Path(VERSION_FILE).exists(), (
             f"VERSION_FILE {VERSION_FILE!r} was not removed during _cleanup()"
         )
 
     def test_cleanup_removes_version_file_even_if_missing(self) -> None:
         """_cleanup() must not raise if VERSION_FILE does not exist."""
         from vaudeville.server.daemon import DaemonConfig, VaudevilleDaemon
-        from conftest import MockBackend
 
         plugin_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         daemon = VaudevilleDaemon(
-            MockBackend(),
-            DaemonConfig(
-                "/tmp/_test_cleanup.sock", "/tmp/_test_cleanup.pid", plugin_root
-            ),
+            DaemonConfig("/tmp/_test_cleanup.sock", "/tmp/_test_cleanup.pid", plugin_root)
         )
 
         # Ensure file absent
         from vaudeville.core.paths import VERSION_FILE
 
         try:
-            os.unlink(VERSION_FILE)
+            pathlib.Path(VERSION_FILE).unlink()
         except FileNotFoundError:
             pass
 
@@ -335,7 +336,7 @@ class TestRunnerNoSessionId:
         )
 
         mock_client = MagicMock()
-        mock_client.classify.return_value = None
+        mock_client.hook.return_value = {"stdout": "{}", "exit_code": 0}
 
         captured_calls: list[Any] = []
 
@@ -359,7 +360,7 @@ class TestRunnerNoSessionId:
         with (
             patch("sys.stdin", io.StringIO(hook_input)),
             patch("sys.stdout", io.StringIO()),
-            patch("sys.argv", ["runner.py", "--event", "Stop"]),
+            patch("sys.argv", ["runner.py", "--harness", "claude-code"]),
             patch.object(runner, "VaudevilleClient", side_effect=fake_constructor),
         ):
             try:
@@ -369,19 +370,15 @@ class TestRunnerNoSessionId:
 
         assert len(captured_calls) == 1, "VaudevilleClient should be constructed once"
         args, kwargs = captured_calls[0]
-        assert args == (), (
-            f"VaudevilleClient must be called with no positional args, got: {args}"
-        )
-        assert kwargs == {}, (
-            f"VaudevilleClient must be called with no keyword args, got: {kwargs}"
-        )
+        assert args == (), f"VaudevilleClient must be called with no positional args, got: {args}"
+        assert kwargs == {}, f"VaudevilleClient must be called with no keyword args, got: {kwargs}"
 
     def test_runner_source_does_not_extract_session_id(self) -> None:
         """runner.py must not contain session_id extraction after the singleton change."""
         hooks_dir = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks"
         )
-        runner_src = open(os.path.join(hooks_dir, "runner.py")).read()
+        runner_src = pathlib.Path(os.path.join(hooks_dir, "runner.py")).open().read()
 
         # Old pattern: session_id = hook_input.get("session_id", ...)
         assert "session_id" not in runner_src, (

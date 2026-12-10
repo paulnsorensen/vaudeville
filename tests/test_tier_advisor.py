@@ -73,7 +73,7 @@ class TestIngest:
         self, ingest_mod: Any, tmp_logs: Path, events_data: list[dict[str, Any]]
     ) -> None:
         events_file = tmp_logs / "events.jsonl"
-        with open(events_file, "w") as f:
+        with Path(events_file).open("w") as f:
             for row in events_data:
                 f.write(json.dumps(row) + "\n")
 
@@ -105,7 +105,7 @@ class TestIngest:
         self, ingest_mod: Any, tmp_logs: Path, events_data: list[dict[str, Any]]
     ) -> None:
         events_file = tmp_logs / "events.jsonl"
-        with open(events_file, "w") as f:
+        with Path(events_file).open("w") as f:
             for row in events_data:
                 f.write(json.dumps(row) + "\n")
             for row in events_data:
@@ -152,6 +152,29 @@ class TestAnalyze:
         assert analyze_mod._add_minutes("23:58", 5) == "24:03"
         assert analyze_mod._add_minutes("10:55", 10) == "11:05"
         assert analyze_mod._add_minutes("10:00", 5) == "10:05"
+
+    def test_build_analysis_tolerates_null_confidence(self, analyze_mod: Any) -> None:
+        """A rule whose every row has a null confidence (the model reported
+        no confidence) must not raise on `round(None, 3)`."""
+        metrics = [
+            {
+                "rule": "unsure-gate",
+                "total_evals": 5,
+                "violations": 2,
+                "cleans": 3,
+                "avg_confidence": None,
+                "p50_confidence": None,
+                "first_seen": "2026-04-01T00:00:00Z",
+                "last_seen": "2026-04-02T00:00:00Z",
+            }
+        ]
+        with (
+            patch.object(analyze_mod, "compute_rule_metrics", return_value=metrics),
+            patch.object(analyze_mod, "compute_agreement_proxy", return_value={}),
+        ):
+            results = analyze_mod.build_analysis()
+        assert results[0]["avg_confidence"] is None
+        assert results[0]["p50_confidence"] is None
 
 
 class TestKeywordMatching:
@@ -242,18 +265,14 @@ class TestReport:
     def test_classify_shadow_to_warn(self, report_mod: Any) -> None:
         with patch.object(report_mod, "get_current_tier", return_value="shadow"):
             rec, _ = report_mod.classify(
-                self._make_rule(
-                    total_evals=60, violation_rate=0.15, agreement_rate=0.75
-                )
+                self._make_rule(total_evals=60, violation_rate=0.15, agreement_rate=0.75)
             )
         assert rec == "promote-to-warn"
 
     def test_classify_shadow_low_agreement(self, report_mod: Any) -> None:
         with patch.object(report_mod, "get_current_tier", return_value="shadow"):
             rec, _ = report_mod.classify(
-                self._make_rule(
-                    total_evals=60, violation_rate=0.15, agreement_rate=0.50
-                )
+                self._make_rule(total_evals=60, violation_rate=0.15, agreement_rate=0.50)
             )
         assert rec == "hold-at-shadow"
 
@@ -264,9 +283,7 @@ class TestReport:
 
     def test_classify_warn_demote_high_violation_rate(self, report_mod: Any) -> None:
         with patch.object(report_mod, "get_current_tier", return_value="warn"):
-            rec, _ = report_mod.classify(
-                self._make_rule(violation_rate=0.70, agreement_rate=0.80)
-            )
+            rec, _ = report_mod.classify(self._make_rule(violation_rate=0.70, agreement_rate=0.80))
         assert rec == "demote"
 
     def test_classify_warn_to_block(self, report_mod: Any) -> None:
@@ -277,6 +294,20 @@ class TestReport:
                     violation_rate=0.15,
                     agreement_rate=0.90,
                     p50_confidence=0.80,
+                )
+            )
+        assert rec == "promote-to-block"
+
+    def test_classify_warn_to_block_with_null_p50_confidence(self, report_mod: Any) -> None:
+        """A null p50_confidence (the model reported no confidence) skips
+        the median-confidence check rather than blocking promotion on it."""
+        with patch.object(report_mod, "get_current_tier", return_value="warn"):
+            rec, _ = report_mod.classify(
+                self._make_rule(
+                    total_evals=250,
+                    violation_rate=0.15,
+                    agreement_rate=0.90,
+                    p50_confidence=None,
                 )
             )
         assert rec == "promote-to-block"
@@ -295,9 +326,7 @@ class TestReport:
     def test_classify_violation_rate_too_high_for_shadow(self, report_mod: Any) -> None:
         with patch.object(report_mod, "get_current_tier", return_value="shadow"):
             rec, _ = report_mod.classify(
-                self._make_rule(
-                    total_evals=60, violation_rate=0.50, agreement_rate=0.80
-                )
+                self._make_rule(total_evals=60, violation_rate=0.50, agreement_rate=0.80)
             )
         assert rec == "hold-at-shadow"
 
@@ -320,9 +349,7 @@ class TestReport:
             tier = report_mod.get_current_tier("test-rule")
         assert tier == "warn"
 
-    def test_get_current_tier_missing_file(
-        self, report_mod: Any, tmp_path: Path
-    ) -> None:
+    def test_get_current_tier_missing_file(self, report_mod: Any, tmp_path: Path) -> None:
         with patch.object(report_mod, "RULES_DEV_DIR", tmp_path):
             tier = report_mod.get_current_tier("nonexistent")
         assert tier == "unknown"

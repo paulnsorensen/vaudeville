@@ -8,24 +8,41 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import yaml
-
-from .core import ClassifyResult, EvalCase, Rule, compute_confidence, parse_verdict
-from .server import (
-    CLASSIFY_MAX_TOKENS,
-    InferenceBackend,
-    LogprobBackend,
-    condense_text,
+from pydantic_ai.models import Model
+from pydantic_evals import Case, Dataset, increment_eval_metric
+from pydantic_evals.evaluators import (
+    ConfusionMatrixEvaluator,
+    Evaluator,
+    EvaluatorContext,
+    PrecisionRecallEvaluator,
 )
+from pydantic_evals.reporting import EvaluationReport
+
+from .rules import DecideRule, DecideTestCase, RewriteRule
+from .server.agents.decide import decide
+from .server.user_config import UserConfig
 
 __all__ = [
     "CaseResult",
-    "EvalCase",
+    "DecideOutcome",
     "EvalResults",
+    "build_dataset",
     "classify_case",
     "evaluate_rule",
     "load_test_cases",
+    "run_dataset",
 ]
+
+
+@dataclass
+class DecideOutcome:
+    """A `decide` prediction, carried through a pydantic-evals `Case`/`ReportCase`."""
+
+    outcome: str | None
+    confidence: float | None = None
+
+    def __str__(self) -> str:
+        return str(self.outcome)
 
 
 @dataclass
@@ -33,19 +50,9 @@ class CaseResult:
     rule: str
     case_id: int
     text: str
-    label: str
-    predicted: str
-    confidence: float
-
-    def to_jsonl_dict(self) -> dict[str, str | int | float]:
-        return {
-            "rule": self.rule,
-            "case_id": self.case_id,
-            "expected": self.label,
-            "predicted": self.predicted,
-            "confidence": round(self.confidence, 4),
-            "text": self.text,
-        }
+    expected: str
+    predicted: str | None
+    confidence: float | None
 
 
 @dataclass
@@ -80,95 +87,247 @@ class EvalResults:
         return 2 * p * r / (p + r) if (p + r) else 0.0
 
 
-def load_test_cases(rules: dict[str, Rule]) -> dict[str, list[EvalCase]]:
-    """Collect test cases declared inline on each loaded rule."""
-    return {r.name: list(r.test_cases) for r in rules.values() if r.test_cases}
+def load_test_cases(
+    rules: dict[str, DecideRule | RewriteRule],
+) -> dict[str, list[DecideTestCase]]:
+    """Collect test cases declared inline on each loaded decide rule."""
+    return {
+        name: list(rule.test_cases)
+        for name, rule in rules.items()
+        if isinstance(rule, DecideRule) and rule.test_cases
+    }
 
 
-def _load_test_file(path: str) -> tuple[list[EvalCase], str]:
-    """Load test cases from a single --test-file YAML. Returns (cases, rule_name)."""
-    with open(path) as f:
-        data = yaml.safe_load(f)
-    rule_name = str(data["rule"])
-    cases = [
-        EvalCase(text=str(c["text"]), label=str(c["label"]))
-        for c in data.get("cases", [])
-    ]
-    return cases, rule_name
+def _positive_outcomes(rule: DecideRule) -> set[str]:
+    """Outcomes whose `on:` action is not allow; falls back to `outcomes[0]`.
+
+    The eval harness scores a rule against its blocking outcomes, not
+    outcome list order: an outcome with no `on:` entry, or an `on:`
+    entry mapped to `allow`, fails open and is not a positive.
+    """
+    positives = {
+        outcome
+        for outcome in rule.outcomes
+        if rule.on.get(outcome) is not None and rule.on[outcome].action != "allow"
+    }
+    return positives if positives else {rule.outcomes[0]}
 
 
-def _run_inference(backend: InferenceBackend, prompt: str) -> ClassifyResult:
-    """Run inference with logprobs, falling back to plain classify."""
-    if isinstance(backend, LogprobBackend):
-        return backend.classify_with_logprobs(prompt, max_tokens=CLASSIFY_MAX_TOKENS)
-    text = backend.classify(prompt, max_tokens=CLASSIFY_MAX_TOKENS)
-    return ClassifyResult(text=text)
+def _update_results(
+    results: EvalResults,
+    rule: DecideRule,
+    expected: str,
+    predicted_effective: str | None,
+    text: str,
+) -> None:
+    positives = _positive_outcomes(rule)
+    expected_positive = expected in positives
+    predicted_positive = predicted_effective in positives
 
-
-def _update_results(results: EvalResults, case: EvalCase, predicted: str) -> None:
-    positive, negative = "violation", "clean"
-    if case.label == positive and predicted == positive:
+    if expected_positive and predicted_positive:
         results.tp += 1
-    elif case.label == negative and predicted == negative:
-        results.tn += 1
-    elif case.label == negative and predicted == positive:
-        results.fp += 1
-        results.misclassified.append(
-            {"text": case.text, "actual": negative, "predicted": positive}
-        )
-    else:
+    elif expected_positive and not predicted_positive:
         results.fn += 1
         results.misclassified.append(
-            {"text": case.text, "actual": positive, "predicted": negative}
+            {"text": text, "actual": expected, "predicted": str(predicted_effective)}
+        )
+    elif not expected_positive and predicted_positive:
+        results.fp += 1
+        results.misclassified.append(
+            {"text": text, "actual": expected, "predicted": str(predicted_effective)}
+        )
+    elif expected == predicted_effective or predicted_effective is None:
+        # A fail-open `None` prediction is not a specific wrong label; it
+        # still counts as a correct non-block outcome.
+        results.tn += 1
+    else:
+        # Both outcomes are non-positive but disagree (for example
+        # `ticket-instead` vs `clean`): a real mislabel, but not a false
+        # negative for the blocking outcome, so it is not counted as tn.
+        results.misclassified.append(
+            {"text": text, "actual": expected, "predicted": str(predicted_effective)}
         )
 
 
-def classify_case(
-    case: EvalCase,
-    rule: Rule,
-    backend: InferenceBackend,
+def _record_case(
     results: EvalResults,
-    case_id: int = 0,
+    rule: DecideRule,
+    rule_name: str,
+    case_id: int,
+    case_text: str,
+    expected: str,
+    predicted_outcome: str | None,
+    confidence: float | None,
 ) -> CaseResult:
-    """Classify a single case and update results. Returns CaseResult."""
-    text = case.text
-    if rule.event == "Stop" and len(text) >= 200:
-        text = condense_text(text, backend)
-    prompt = rule.format_prompt(text)
-    result = _run_inference(backend, prompt)
-    response = parse_verdict(result.text)
-    predicted = response.verdict
-    confidence = compute_confidence(result.logprobs, predicted)
+    """Score one case against `results` and build its `CaseResult`.
 
-    if predicted == "violation" and rule.threshold > 0 and confidence < rule.threshold:
-        predicted = "clean"
-
-    results.confidences.append(confidence)
-    _update_results(results, case, predicted)
+    Shared by `classify_case` (live decide calls) and `evaluate_rule`
+    (Dataset-scored calls) so the two paths cannot drift.
+    """
+    _update_results(results, rule, expected, predicted_outcome, case_text)
+    if confidence is not None:
+        results.confidences.append(confidence)
 
     return CaseResult(
-        rule=rule.name,
+        rule=rule_name,
         case_id=case_id,
-        text=case.text,
-        label=case.label,
-        predicted=predicted,
+        text=case_text,
+        expected=expected,
+        predicted=predicted_outcome,
         confidence=confidence,
     )
 
 
+def classify_case(
+    case: DecideTestCase,
+    rule: DecideRule,
+    config: UserConfig,
+    results: EvalResults,
+    case_id: int = 0,
+    *,
+    model_override: Model | None = None,
+) -> CaseResult:
+    """Classify a single case and update results. Returns CaseResult.
+
+    A fail-open `DecideResult.outcome is None` counts as predicted-negative.
+    """
+    result = decide(rule, config, case.text, model_override=model_override)
+    return _record_case(
+        results,
+        rule,
+        rule.name,
+        case_id,
+        case.text,
+        case.outcome,
+        result.outcome,
+        result.confidence,
+    )
+
+
+@dataclass(repr=False)
+class _OutcomeMatch(Evaluator[str, DecideOutcome, None]):
+    """Bool assertion: predicted outcome equals the expected outcome.
+
+    `DecideOutcome` is a dataclass with no `__bool__`, so
+    `positive_from="expected_output"` would count every case as positive.
+    This assertion gives `PrecisionRecallEvaluator` a real positive signal.
+    """
+
+    def evaluate(self, ctx: EvaluatorContext[str, DecideOutcome, None]) -> bool:
+        return (
+            ctx.expected_output is not None and ctx.output.outcome == ctx.expected_output.outcome
+        )
+
+    def get_default_evaluation_name(self) -> str:
+        return "outcome_match"
+
+
+def build_dataset(rule: DecideRule) -> Dataset[str, DecideOutcome, None]:
+    """Build a `Dataset` from `rule`'s inline test cases.
+
+    Each case's `inputs` is the case text and `expected_output` carries the
+    expected outcome. `_OutcomeMatch` runs as a case evaluator so
+    `PrecisionRecallEvaluator` can score confidence against real positives.
+    `ConfusionMatrixEvaluator`/`PrecisionRecallEvaluator` run as report
+    evaluators once the dataset is scored.
+    """
+    cases = [
+        Case(
+            name=str(i),
+            inputs=case.text,
+            expected_output=DecideOutcome(outcome=case.outcome),
+        )
+        for i, case in enumerate(rule.test_cases)
+    ]
+    return Dataset(
+        name=rule.name,
+        cases=cases,
+        evaluators=[_OutcomeMatch()],
+        report_evaluators=[
+            ConfusionMatrixEvaluator(),
+            PrecisionRecallEvaluator(
+                score_key="confidence",
+                score_from="metrics",
+                positive_from="assertions",
+                positive_key="outcome_match",
+            ),
+        ],
+    )
+
+
+def run_dataset(
+    dataset: Dataset[str, DecideOutcome, None],
+    rule: DecideRule,
+    config: UserConfig,
+    *,
+    model_override: Model | None = None,
+) -> EvaluationReport[str, DecideOutcome, None]:
+    """Score `dataset` by running `decide` for `rule` over each case's text.
+
+    Runs deterministically: no progress bar, one case at a time.
+    """
+
+    first_failure: Exception | None = None
+
+    def _task(text: str) -> DecideOutcome:
+        nonlocal first_failure
+        if first_failure is not None:
+            raise RuntimeError("skipped after first failure") from None
+        try:
+            result = decide(rule, config, text, model_override=model_override)
+        except Exception as exc:
+            first_failure = exc
+            raise
+        if result.confidence is not None:
+            increment_eval_metric("confidence", result.confidence)
+        return DecideOutcome(outcome=result.outcome, confidence=result.confidence)
+
+    report = dataset.evaluate_sync(_task, progress=False, max_concurrency=1)
+    if report.failures:
+        failure = report.failures[0]
+        raise RuntimeError(
+            f"eval case {failure.name} failed: {failure.error_message}\n{failure.error_stacktrace}"
+        )
+    return report
+
+
 def evaluate_rule(
     rule_name: str,
-    cases: list[EvalCase],
-    rules: dict[str, Rule],
-    backend: InferenceBackend,
+    cases: list[DecideTestCase],
+    rules: dict[str, DecideRule | RewriteRule],
+    config: UserConfig,
+    *,
+    model_override: Model | None = None,
 ) -> tuple[EvalResults, list[CaseResult]]:
     rule = rules.get(rule_name)
-    if not isinstance(rule, Rule):
+    if not isinstance(rule, DecideRule):
         raise ValueError(f"Rule not found: {rule_name}")
+
+    rule_for_eval = rule.model_copy(update={"test_cases": cases})
+    dataset = build_dataset(rule_for_eval)
+    report = run_dataset(dataset, rule_for_eval, config, model_override=model_override)
+    case_by_name = {report_case.name: report_case for report_case in report.cases}
 
     results = EvalResults(rule=rule_name)
     case_results: list[CaseResult] = []
     for i, case in enumerate(cases):
-        cr = classify_case(case, rule, backend, results, case_id=i)
-        case_results.append(cr)
+        predicted = case_by_name[str(i)].output
+        case_results.append(
+            _record_case(
+                results,
+                rule_for_eval,
+                rule_for_eval.name,
+                i,
+                case.text,
+                case.outcome,
+                predicted.outcome,
+                predicted.confidence,
+            )
+        )
     return results, case_results
+
+
+if __name__ == "__main__":
+    from .eval_cli import main
+
+    main()

@@ -3,154 +3,120 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 
-from .core import EvalCase, find_project_root, load_rules, load_rules_layered
-from .eval import (
-    CaseResult,
-    _load_test_file,
-    load_test_cases,
+from pydantic_ai.models import Model
+
+from .core.paths import find_project_root
+from .eval import load_test_cases
+from .rules import (
+    DecideRule,
+    DecideTestCase,
+    RewriteRule,
+    bundled_rules_dir,
+    load_rules,
+    load_rules_layered,
 )
-from .server import InferenceBackend
-
-
-def _build_backend(args: argparse.Namespace) -> InferenceBackend:
-    """Initialize the inference backend from CLI args.
-
-    Prefers a warm daemon over in-process MLXBackend unless --no-daemon.
-    """
-    no_daemon = getattr(args, "no_daemon", False)
-    if not no_daemon:
-        from .server import DaemonBackend, daemon_is_alive
-
-        if daemon_is_alive():
-            print("Using warm daemon for inference")
-            return DaemonBackend()
-        logging.warning(
-            "[vaudeville] Daemon not available — falling back to in-process MLXBackend"
-        )
-
-    from .server.mlx_backend import MLXBackend
-
-    print(f"Loading model: {args.model}")
-    return MLXBackend(args.model)
+from .server.user_config import UserConfig, load_user_config
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Vaudeville rule eval harness")
     parser.add_argument("--rule", help="Evaluate only this rule")
     parser.add_argument(
-        "--cross-validate",
-        action="store_true",
-        help="Leave-one-out cross-validation with per-fold output",
-    )
-    parser.add_argument(
-        "--test-file",
-        help="Extra test file to include (YAML format)",
-    )
-    parser.add_argument(
-        "--threshold-sweep",
-        action="store_true",
-        help="Sweep thresholds 0.30-0.90 and print confusion matrix per threshold",
-    )
-    parser.add_argument(
         "--calibrate",
-        metavar="RULE",
-        help="Calibrate threshold for a rule: sweep, pick F1-optimal, write to YAML",
-    )
-    parser.add_argument(
-        "--eval-log",
-        help="Path to JSONL file for regression tracking (appends one line per run)",
+        action="store_true",
+        help="Print a confidence-calibration report for --rule and exit 0",
     )
     parser.add_argument(
         "--json",
         action="store_true",
-        help="Emit per-case JSONL output instead of summary text",
+        help="Emit one JSON run-summary object on stdout instead of summary text",
     )
     parser.add_argument(
         "--rules-dir",
         help="Load rules from this directory only (skip layered resolution)",
     )
-    parser.add_argument(
-        "--no-daemon",
-        action="store_true",
-        help="Force in-process backend, skip daemon check",
-    )
-    parser.add_argument(
-        "--model",
-        default="mlx-community/Phi-4-mini-instruct-4bit",
-        help="Model path or Hugging Face ID",
-    )
     return parser
 
 
-def _apply_extra_test_file(
-    args: argparse.Namespace, test_suites: dict[str, list[EvalCase]]
+def _resolve_rules(args: argparse.Namespace) -> dict[str, DecideRule | RewriteRule]:
+    if getattr(args, "rules_dir", None):
+        return load_rules(args.rules_dir)
+    bundled_dir = bundled_rules_dir()
+    bundled_rules = load_rules(bundled_dir) if bundled_dir else {}
+    layered_rules = load_rules_layered(project_root=find_project_root()).by_name()
+    return {**bundled_rules, **layered_rules}
+
+
+def _run_calibrate(
+    test_suites: dict[str, list[DecideTestCase]],
+    rules: dict[str, DecideRule | RewriteRule],
+    config: UserConfig,
+    *,
+    model_override: Model | None,
 ) -> None:
-    """Merge --test-file cases into the matching test suite (mutates in place)."""
-    if not (args.test_file and args.rule):
-        return
-    extra_cases, rule_name = _load_test_file(args.test_file)
-    if rule_name != args.rule:
-        print(
-            f"Error: --test-file specifies rule '{rule_name}' but --rule is '{args.rule}'"
-        )
-        sys.exit(1)
-    existing = test_suites.get(args.rule, [])
-    test_suites[args.rule] = existing + extra_cases
+    """Run and print the `--calibrate` report for the single rule in `test_suites`."""
+    from .eval import evaluate_rule
+    from .eval_calibrate import calibrate, format_calibration
+
+    rule_name = next(iter(test_suites))
+    _results, case_results = evaluate_rule(
+        rule_name, test_suites[rule_name], rules, config, model_override=model_override
+    )
+    print(format_calibration(rule_name, calibrate(case_results)))
 
 
-def _emit_jsonl(case_results: list[CaseResult]) -> None:
-    import json
-
-    for cr in case_results:
-        print(json.dumps(cr.to_jsonl_dict()))
-
-
-def main() -> None:
+def main(*, model_override: Model | None = None) -> None:
     parser = _build_parser()
     args = parser.parse_args()
-    if args.json and args.cross_validate:
-        parser.error("--json cannot be combined with --cross-validate")
-    backend = _build_backend(args)
-    if getattr(args, "rules_dir", None):
-        rules = load_rules(args.rules_dir)
-    else:
-        rules = load_rules_layered(project_root=find_project_root())
-    test_suites = load_test_cases(rules)
 
-    _apply_extra_test_file(args, test_suites)
+    if args.calibrate and not args.rule:
+        parser.error("--calibrate requires --rule")
+    if args.calibrate and args.json:
+        parser.error("--calibrate is not compatible with --json")
 
-    if args.calibrate:
-        from .eval_calibrate import run_calibrate
-
-        run_calibrate(args, rules, test_suites, backend, find_project_root())
+    rules = _resolve_rules(args)
+    test_suites: dict[str, list[DecideTestCase]] = load_test_cases(rules)
 
     if args.rule:
         test_suites = {k: v for k, v in test_suites.items() if k == args.rule}
         if not test_suites:
-            print(f"No test suite found for rule: {args.rule}")
+            print(f"No test suite found for rule: {args.rule}", file=sys.stderr)
             sys.exit(1)
 
-    from .eval_report import run_evaluations, threshold_sweep, write_eval_log
+    config = load_user_config()
 
+    if args.calibrate:
+        _run_calibrate(test_suites, rules, config, model_override=model_override)
+        sys.exit(0)
+
+    no_model_configured = config.default_model is None and not config.providers
+    if no_model_configured:
+        print(
+            "vaudeville: no model configured (~/.vaudeville/config); all decisions will fail open",
+            file=sys.stderr,
+        )
+
+    from .eval_report import build_run_summary, run_evaluations
+
+    out = sys.stderr if args.json else sys.stdout
     passed, all_results, all_case_results = run_evaluations(
-        args, rules, test_suites, backend
+        rules, test_suites, config, model_override=model_override, file=out
     )
 
     if args.json:
-        _emit_jsonl(all_case_results)
-
-    if args.eval_log and all_results:
-        write_eval_log(args.eval_log, args.model, all_results)
-        print(f"\nEval log appended to {args.eval_log}")
-
-    if args.threshold_sweep:
-        threshold_sweep(test_suites, rules, backend)
-
-    if not args.json:
+        summary = build_run_summary(all_results, all_case_results)
+        print(summary.to_json())
+    else:
         print("\n" + ("ALL RULES PASS" if passed else "SOME RULES FAILED"))
+
+    if no_model_configured:
+        # A fail-open run classifies nothing; there is no pass/fail gate to apply.
+        if not args.json:
+            print("\nNo model configured: skipped the pass/fail gate")
+        sys.exit(0)
+
     sys.exit(0 if passed else 1)
 
 

@@ -19,7 +19,7 @@ Example file::
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -58,6 +58,40 @@ class ProviderConfig(BaseModel):
         return self
 
 
+class StopJudgeProject(BaseModel):
+    """Operator-approved project boundary for the optional Stop judge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    root: str
+    route: Literal["direct_jev", "openrouter_jev", "openrouter_solar"]
+    provider: ProviderConfig
+    tier: Literal["shadow", "block"] = "shadow"
+    global_instruction_excerpt: str = Field(default="", max_length=2000)
+
+    @field_validator("root")
+    @classmethod
+    def _absolute_root(cls, value: str) -> str:
+        path = Path(value)
+        if not path.is_absolute():
+            raise ValueError("stop_judge project root must be an absolute directory")
+        return str(path.resolve())
+
+    @model_validator(mode="after")
+    def _pinned_provider(self) -> StopJudgeProject:
+        if self.provider.base_url is not None:
+            raise ValueError("stop_judge provider base_url is pinned by route")
+        return self
+
+
+class StopJudgeConfig(BaseModel):
+    """Projects explicitly permitted to send bounded Stop context to a model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    projects: list[StopJudgeProject] = Field(default_factory=list)
+
+
 class UserConfig(BaseModel):
     """Parsed ~/.vaudeville/config: default model, providers, commands."""
 
@@ -66,6 +100,7 @@ class UserConfig(BaseModel):
     default_model: str | None = None
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
     commands: dict[str, Annotated[list[str], Field(min_length=1)]] = Field(default_factory=dict)
+    stop_judge: StopJudgeConfig = Field(default_factory=StopJudgeConfig)
 
 
 def load_user_config(path: str | Path | None = None) -> UserConfig:

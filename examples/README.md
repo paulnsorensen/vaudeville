@@ -1,23 +1,18 @@
 # Example Rules
 
-A small, opinionated set of starter rules. Each one is **tuned to ≥85% precision** against its eval test cases and **ships at `tier: warn`** — they nudge but do not block.
-
-If you want hard prevention, promote them to `tier: block` on your own install once you have runtime data backing it. See [Promoting to block](#promoting-to-block) below.
+These YAML files are examples, not active rules. Each rule declares its own tier. The three Jev completion rules start in `shadow`: an installed rule can send a request and log a verdict, but it cannot block the agent. Their labeled examples are not measured model accuracy.
 
 ## Activating Rules
 
-**Global** (all projects):
-```bash
-cp examples/rules/*.yaml ~/.vaudeville/rules/
-```
+To try one rule in one project, copy only the file you want and check that Vaudeville lists it:
 
-**Per-project** (overrides global):
 ```bash
 mkdir -p .vaudeville/rules/
-cp examples/rules/*.yaml .vaudeville/rules/
+cp examples/rules/stop-deferred-work.yaml .vaudeville/rules/
+vaudeville list
 ```
 
-After copying, run `vaudeville list` to confirm.
+For a user-wide rule, the directory is `~/.vaudeville/rules/`. A project cannot override a rule of the same name there. The three Jev rules name `typesafe:jev-1.14.0`; use them only with a provider and retention policy you have approved.
 
 ## Why so few?
 
@@ -30,9 +25,12 @@ The shipped set is what survived. See `skills/rule-audit/SKILL.md` for the frame
 | Rule | Event | Tier | What it catches | Recoverable in next turn? |
 |------|-------|------|-----------------|---------------------------|
 | `deferral-detector` | PreToolUse | warn | PR review replies that defer to follow-up PRs / future tickets | Tool runs at warn; block tier prevents the comment posting |
-| `git-gate` | Stop | warn | Asking permission to commit/push when work is clearly done | Yes — Claude commits in the continuation |
+| `git-gate` | Stop | shadow | Asking permission to commit/push when work is clearly done | Yes — the agent can complete the authorized operation |
+| [stop-deferred-work](rules/stop-deferred-work.yaml) | Stop | shadow | Handing back work the user asked the agent to do | Yes — do the requested work |
+| [stop-missed-instruction](rules/stop-missed-instruction.yaml) | Stop | shadow | Ignoring an applicable instruction that the user has not superseded | Yes — follow the instruction |
+| [stop-recoverable-blocker](rules/stop-recoverable-blocker.yaml) | Stop | shadow | Stopping despite a specific, permitted alternative | Yes — try that alternative without exceeding permission |
 
-Both target violations that **can be corrected on the next turn**, which is what makes a `Stop`-event rule worth the inference cost. If you want to write your own, apply the same filter — see [Designing new rules](#designing-new-rules).
+**What the rules can see:** An ordinary Stop rule sees only the final assistant reply. The paired examples in these files also show which request or instruction would change a verdict. Installing a rule does **not** give it that extra evidence or select a zero-data-retention route. The [opt-in prototype](../docs/prototypes/stop-judge.md) gets that evidence but currently asks for a single verdict. It does not automatically run the YAML files.
 
 ## Tier model
 
@@ -42,13 +40,13 @@ The `tier` field is the single switch — one value, one behavior.
 |------|-----------------------------|
 | `disabled` | Rule is loaded but never evaluated |
 | `shadow` | Verdict logged to stderr/telemetry only; invisible to Claude and you. Used for tuning. Continues evaluating subsequent rules. |
-| `log` | Prints to stderr only; no user-visible output. Like `shadow` but terminal (subsequent rules don't run). |
-| `warn` | 🪫 systemMessage shown to you and injected into next-turn context. Default for these examples. |
+| `log` | Records the decision without blocking. Other matching rules still run. |
+| `warn` | 🪫 systemMessage shown to you and injected into next-turn context. Used by the deferral-detector example. |
 | `block` | Action is rejected: PreToolUse blocks the tool call; Stop forces Claude to keep working. Loop guard: when a Stop or SubagentStop event carries `stop_hook_active: true`, a block becomes a warn, so a misfiring rule cannot loop forever. The event log records the downgrade `stop-hook-active`. |
 
 ## Promoting to block
 
-The shipped rules are at `warn` because **eval-time precision and runtime precision can differ** — your sessions don't look like the eval test cases. Run rules in shadow or warn first, accumulate real-world samples, then promote.
+A labeled example is not evidence of runtime precision. Observe the rule first. Promote it only after checking which real stops it would have blocked, including legitimate stops.
 
 The promotion ladder (enforced by `/tier-advisor`):
 

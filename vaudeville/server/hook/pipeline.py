@@ -14,7 +14,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeVar
 
 from vaudeville.core import prepare_text, truncate_for_event
@@ -50,6 +50,14 @@ from vaudeville.server.harness import (
 from vaudeville.server.user_config import UserConfig, load_user_config
 
 from .precedence import EvaluatedAction, merge
+from .stop_judge import (
+    BLOCK_REASON,
+    clear_session,
+    context_for,
+    decide_stop_judge,
+    make_rule,
+    selected_project,
+)
 from .tier import apply_tier_ceiling
 
 logger = logging.getLogger(__name__)
@@ -146,6 +154,10 @@ def _run_pipeline(
         return _to_wire(adapter.render_allow())
     text = truncate_for_event(prepare_text(event.text, event.event), event.event)
     event = event.model_copy(update={"text": text})
+    stop_project = selected_project(config, event)
+    if stop_project is None:
+        clear_session(event)
+    stop_context = context_for(event, stop_project) if stop_project is not None else None
 
     ruleset: RuleSet = load_layered(project_root_for(event.cwd) if event.cwd else None)
     by_name = ruleset.by_name()
@@ -176,6 +188,36 @@ def _run_pipeline(
             decide_memo=decide_memo,
         )
         if action is not None:
+            evaluated.append(action)
+
+    if stop_context is not None and stop_project is not None:
+        judge_rule = make_rule(stop_project)
+        judge_event = event.model_copy(update={"text": stop_context})
+        judge_config = UserConfig(providers={"typesafe": stop_project.provider})
+        judge_decide_fn: DecideFn = decide_fn
+        if decide_fn is default_decide:
+
+            def judge_decide_fn(
+                _rule: DecideRule, _config: UserConfig, value: str
+            ) -> DecideResult:
+                return decide_stop_judge(stop_project, value)
+
+        action = _evaluate_rule(
+            judge_rule,
+            by_name={judge_rule.name: judge_rule},
+            event=judge_event,
+            config=judge_config,
+            decide_fn=judge_decide_fn,
+            clock=clock,
+            logger_fn=event_logger,
+            prompt_chars=len(stop_context),
+            start_time=start_time,
+            deadline_seconds=deadline_seconds,
+            decide_memo={},
+        )
+        if action is not None:
+            if action.verdict in BLOCK_REASON:
+                action = replace(action, message=BLOCK_REASON[action.verdict])
             evaluated.append(action)
 
     result = merge(evaluated)

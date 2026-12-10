@@ -86,6 +86,8 @@ Start a new Codex session.
 
 Codex CLI runs the same daemon and rules as Claude Code — the `codex` harness adapter maps Codex's hook events and tool names (`apply_patch` → `Edit`) onto the same rule vocabulary. On `SessionStart`, `hooks/session-start.sh` launches the daemon exactly as it does under Claude Code.
 
+For a judge that compares the final reply with the user's request in either harness, see the [Stop judge prototype](docs/prototypes/stop-judge.md). It is off by default. Enabling it for a project can send bounded excerpts to the selected model, even in shadow mode.
+
 ## Uninstall
 
 `/plugin remove vaudeville` removes the plugin files but does not clean up the standalone `vaudeville` CLI shim or the `argcomplete` helper that `/vaudeville:setup` installed into uv's tool bin (often `~/.local/bin`). To remove them:

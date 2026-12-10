@@ -912,25 +912,44 @@ class TestCmdPath:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
-        _write_rule(_home_rules(tmp_path), "my-rule")
+        path = _write_rule(_home_rules(tmp_path), "my-rule")
         with patch(
             "vaudeville.cli_rules._find_project_root",
             return_value=str(tmp_path / "proj"),
         ):
             cmd_path(Namespace(name="my-rule"))
-        out = capsys.readouterr().out.strip()
-        assert out.endswith("my-rule.yaml")
+        assert capsys.readouterr().out == f"{path}\n"
 
-    def test_not_found_exits(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("columns", [40, 80, 160])
+    def test_cli_preserves_long_path(
+        self, columns: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import subprocess
+        import sys
+
+        home = tmp_path / ("x" * 81)
+        path = _write_rule(_home_rules(home), "my-rule")
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("COLUMNS", str(columns))
+        output = subprocess.check_output(
+            [sys.executable, "-m", "vaudeville", "path", "my-rule"], cwd=tmp_path
+        )
+        assert output == f"{path}\n".encode()
+
+    def test_not_found_exits(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         monkeypatch.setenv("HOME", str(tmp_path))
         with (
             patch(
                 "vaudeville.cli_rules._find_project_root",
                 return_value=str(tmp_path / "proj"),
             ),
-            pytest.raises(SystemExit),
+            pytest.raises(SystemExit) as exc,
         ):
             cmd_path(Namespace(name="missing"))
+        assert exc.value.code == 1
+        assert capsys.readouterr() == ("", "Rule 'missing' not found.\n")
 
 
 # ---------------------------------------------------------------------------

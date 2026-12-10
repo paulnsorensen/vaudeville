@@ -396,7 +396,7 @@ def cmd_path(args: argparse.Namespace) -> None:
     except FileNotFoundError:
         print(f"Rule {args.name!r} not found.", file=sys.stderr)
         sys.exit(1)
-    _console.print(str(path))
+    print(path)
 
 
 def _validate_rule_file(p: Path, name: str) -> bool:

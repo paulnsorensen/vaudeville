@@ -13,10 +13,12 @@ stop_judge:
       route: openrouter_jev
       tier: shadow
       provider:
-        key_file_env: VAUDEVILLE_STOP_JUDGE_KEY_FILE
+        key_file: /absolute/path/to/openrouter-key
       global_instruction_excerpt: >-
         Paste only the pertinent approved global instruction here.
 ```
+
+`key_file` names the file that contains the key. As an alternative, `key_file_env: VAUDEVILLE_STOP_JUDGE_KEY_FILE` names a variable that holds the file path, not the key. Set that variable in the environment that starts the daemon. Exporting it in a shell after startup does not change the running daemon’s environment. If you change the variable, the daemon must restart with the new environment before it can see the change.
 
 `direct_jev` pins `jev-1.14.0` at `https://api.typesafe.ai`. Use a TypeSafe credential for this route. `openrouter_jev` pins `typesafe/jev-1.14`; `openrouter_solar` pins `upstage/solar-decide-flash`. Both OpenRouter routes pin `https://openrouter.ai/api` and use an OpenRouter credential. A route never falls back to another route, endpoint, or model. The OpenRouter request includes `provider.only` (`typesafe/zdr` or `upstage/zdr`), `allow_fallbacks: false`, `zdr: true`, and `data_collection: deny`. OpenRouter [documents provider preferences for SystemOne](https://openrouter.ai/docs/client-sdks/python/sdks/systemone/README.md). These request fields do not independently prove an account's ZDR setting. Confirm the account or guardrail is set to [ZDR only](https://openrouter.ai/docs/guides/features/zdr) before sending real session context; the request flag alone does not exclude safety retention. For direct TypeSafe, [activate ZDR on the TypeSafe account](https://help.typesafe.ai/articles/9520184411) separately. Do not use this prototype with credentials or sensitive text in prompts.
 

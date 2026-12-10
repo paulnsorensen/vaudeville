@@ -53,7 +53,7 @@ def _request(project: Path, session: str, event: str, **fields: object) -> dict[
 def _credential_source(
     args: argparse.Namespace, parser: argparse.ArgumentParser
 ) -> dict[str, str]:
-    if args.credential_env:
+    if args.credential_env is not None:
         name = args.credential_env
         if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name) is None:
             parser.error("credential environment name is invalid")

@@ -42,8 +42,8 @@ _MANIFEST_VERSION = json.loads(
 
 
 def _write_rule(rules_root: Path) -> None:
-    # Keep rule discovery inside the fixture even when pytest runs under another checkout.
-    subprocess.run(["git", "init", "--quiet", rules_root], check=True)
+    # Hook rule discovery stops at the nearest .git entry. It does not need Git metadata.
+    (rules_root / ".git").mkdir(parents=True, exist_ok=True)
     rules_dir = rules_root / ".vaudeville" / "rules"
     rules_dir.mkdir(parents=True, exist_ok=True)
     (rules_dir / "safe.yaml").write_text(
@@ -912,7 +912,12 @@ class TestDecideRouting:
     ) -> None:
         monkeypatch.setenv("FAKE_KEY", "x")
         _pin_fake_config(monkeypatch, tmp_path)
-        _write_rule(tmp_path)
+        # Loading the enclosing project's empty rule set would allow the request.
+        (tmp_path / ".git").mkdir()
+        monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+        monkeypatch.delenv("GIT_DIR", raising=False)
+        rules_root = tmp_path / "project"
+        _write_rule(rules_root)
         calls = _patch_decide(monkeypatch, '{"outcome": "violation"}')
 
         with (
@@ -933,7 +938,7 @@ class TestDecideRouting:
 
         daemon, thread = _ready_daemon(socket_path, pid_file, version_file)
 
-        payload = json.dumps(_hook_payload(tmp_path, {"content": "hello"})).encode() + b"\n"
+        payload = json.dumps(_hook_payload(rules_root, {"content": "hello"})).encode() + b"\n"
 
         result = _send_request(socket_path, payload)
 

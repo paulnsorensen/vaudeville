@@ -101,7 +101,7 @@ See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for unapproved 
 [^7]: vaudeville/rules/loader.py:107-130,146-181.
 [^8]: vaudeville/rules/models.py:193-230; vaudeville/rules/loader.py:172-180.
 [^9]: skills/add-hook/SKILL.md:16-25.
-[^10]: examples/README.md; examples/rules/; docs/prototypes/stop-judge.md; [TypeSafe (Jev), example](https://pydantic.dev/docs/ai/models/typesafe/#example).
+[^10]: examples/README.md:27-33; examples/rules/stop-deferred-work.yaml:15-37; examples/rules/stop-missed-instruction.yaml:17-37; examples/rules/stop-recoverable-blocker.yaml:15-37; tests/bdd/test_stop_judge_wire.py:62-77; [TypeSafe (Jev), example](https://pydantic.dev/docs/ai/models/typesafe/#example).
 [^11]: vaudeville/server/hook/pipeline.py:142-152,530-560.
 
 _Sources: Repository revision `127ee2f` for the core rules; the linked YAML files and prototype guide for the Stop examples. Updated: 2026-12-09._

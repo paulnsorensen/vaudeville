@@ -65,8 +65,8 @@ By default, the context judge asks for one typed choice covering all three scena
 
 A routed Jev reply can name the dated build rather than the requested alias. The Stop trial requested `typesafe/jev-1.14` and received `typesafe/jev-1.14-20261014`. Check the provider, build and typed choice separately. If a check fails, record a missing verdict, not a model decision to allow Stop.[^4]
 
-[^4]: docs/prototypes/stop-judge.md; tests/bdd/jev_trial.py; tests/bdd/test_stop_judge_wire.py.
-[^3]: vaudeville/server/hook/stop_judge.py; vaudeville/server/hook/pipeline.py; docs/prototypes/stop-judge.md.
+[^4]: docs/prototypes/stop-judge.md:35-39; tests/bdd/jev_trial.py:5-6,15-36; tests/bdd/test_stop_judge_wire.py:88-124; scripts/smoke_stop_judge.py:89-94,103-120.
+[^3]: vaudeville/server/harness/claude_code.py:66-72; vaudeville/server/hook/stop_judge.py:67-74; tests/test_stop_judge_isolation.py:93-112; docs/prototypes/stop-judge.md:25-27.
 
 [^1]: vaudeville/server/agents/output_types.py:20-43; pyproject.toml:27-35; TypeSafeModel 2.47.0 class documentation and question mapping inspected on 2026-10-12.
 [^2]: vaudeville/rules/models.py:92-99; vaudeville/server/agents/rewrite.py:21-23,39-54.

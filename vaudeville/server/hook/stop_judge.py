@@ -89,7 +89,7 @@ def selected_project(config: UserConfig, event: HookEvent) -> StopJudgeProject |
         return None
     try:
         cwd = str(Path(event.cwd).resolve(strict=True))
-        root = str(Path(project_root_for(event.cwd)).resolve(strict=True))
+        root = str(Path(project_root_for(cwd)).resolve(strict=True))
     except (OSError, RuntimeError):
         return None
     return next((item for item in config.stop_judge.projects if item.root in {cwd, root}), None)
@@ -98,11 +98,19 @@ def selected_project(config: UserConfig, event: HookEvent) -> StopJudgeProject |
 def clear_session(event: HookEvent) -> None:
     """Forget retained prompts when an opted-in session is observed without policy."""
     session = event.raw.get("session_id")
-    if not isinstance(session, str) or not event.cwd or not _turns:
+    if not isinstance(session, str) or not _turns:
+        return
+    if event.event == "UserPromptSubmit":
+        with _lock:
+            for key in tuple(_turns):
+                if key[0] == event.harness and key[2] == session:
+                    del _turns[key]
+        return
+    if not event.cwd:
         return
     try:
         cwd = str(Path(event.cwd).resolve(strict=True))
-        root = str(Path(project_root_for(event.cwd)).resolve(strict=True))
+        root = str(Path(project_root_for(cwd)).resolve(strict=True))
     except (OSError, RuntimeError):
         return
     with _lock:
@@ -126,6 +134,13 @@ def context_for(event: HookEvent, project: StopJudgeProject) -> str | None:  # n
             ):
                 del _turns[old_key]
         if event.event == "UserPromptSubmit":
+            for old_key in tuple(_turns):
+                if (
+                    old_key[0] == event.harness
+                    and old_key[2] == session
+                    and old_key[1] != project.root
+                ):
+                    del _turns[old_key]
             prompt = event.raw.get("prompt")
             if not isinstance(prompt, str) or not prompt.strip():
                 _turns.pop(key, None)

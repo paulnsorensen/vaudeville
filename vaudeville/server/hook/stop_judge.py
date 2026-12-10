@@ -310,8 +310,9 @@ def decide_stop_batch(
     """Ask independent named Jev questions in one pinned, bounded request."""
     if not rules or project.batch_rules is None or project.route == "openrouter_solar":
         return {}
-    questions = {
-        f"rule_{index}": Choice(
+    questions: dict[str, Choice] = {}
+    for index, rule in enumerate(rules):
+        questions[f"rule_{index}"] = Choice(
             instructions=f"{_BATCH_INSTRUCTIONS}\n\n{rule.prompt}",
             criteria=(
                 {
@@ -328,8 +329,18 @@ def decide_stop_batch(
                 else dict.fromkeys(rule.outcomes)
             ),
         )
-        for index, rule in enumerate(rules)
-    }
+        if rule.reasons:
+            no_reason = "no_reason"
+            while no_reason in rule.reasons:
+                no_reason += "_"
+            questions[f"rule_{index}_reason"] = Choice(
+                instructions=(
+                    f"{_BATCH_INSTRUCTIONS}\n\n{rule.prompt}\n\n"
+                    "Select the applicable reason bucket for this rule, or no reason "
+                    "when the outcome is clean or no bucket applies."
+                ),
+                criteria={**dict.fromkeys(rule.reasons), no_reason: "No reason bucket applies."},
+            )
     choices = _request_choices(project, text, questions)
     results: dict[str, DecideResult] = {}
     for index, rule in enumerate(rules):
@@ -340,5 +351,8 @@ def decide_stop_batch(
         confidence = choice_confidence(
             getattr(answer, "probabilities", None), outcome, getattr(answer, "confidence", None)
         )
-        results[rule.name] = DecideResult(outcome=outcome, confidence=confidence)
+        reason_answer = choices.get(f"rule_{index}_reason") if rule.reasons else None
+        reason_choice = getattr(reason_answer, "choice", None)
+        reason = reason_choice if rule.reasons and reason_choice in rule.reasons else None
+        results[rule.name] = DecideResult(outcome=outcome, confidence=confidence, reason=reason)
     return results

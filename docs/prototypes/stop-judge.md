@@ -37,11 +37,11 @@ To judge several scenarios on the same turn, install the [Stop rules](../../exam
 
 This replaces the single question for that project; it does not run both. On an eligible Stop, Vaudeville sends the bounded context once to the selected Jev route. Each enabled, matching rule supplies its own question and receives its own verdict. If the user says “Run the check” and the assistant hands the check back, both deferred work and a missed instruction can be recorded. Vaudeville applies the rules' tiers and returns one native Stop response. When the project's judge tier is `shadow`, a batched rule cannot block, even if its own tier is `block`. Unlisted rules keep their existing enforcement.
 
-For a batch warning, block, or feedback message, set the action's `text` in YAML. The bundled examples use it to tell the agent what to do next. That text stays local; Jev selects the outcome, not the wording of the correction.
+For a batch warning, block, or feedback message, set the action's `text` in YAML when the correction is the same for every reason. A rule with `reasons` also sends one named reason choice in the same request. Only bucket keys reach Jev; correction text stays local. For `warn` and `block`, a valid bucket supplies the mapped correction when `action.text` is absent. Explicit `action.text` takes precedence. Feedback without `action.text` retains the ordinary reason-key message.
 
 Listing a name does not install a rule. Use an installed, enabled Stop decision rule with an explicit Jev 1.14 model. Batched rules support `allow`, `log`, `warn`, `block`, and `feedback`, including the action for low confidence. A listed rule with another model or an unsupported action is skipped; Vaudeville does not run it separately. Unlisted rules keep their ordinary input: the final reply, not the request history or instruction excerpt.
 
-An empty list disables the context judge for this project. Batching supports the two Jev routes, not Solar. If a verdict is missing or invalid, that rule cannot block Stop. A timeout or provider failure does not trigger separate requests. These checks do not establish the hosted model's accuracy.
+An empty list disables the context judge for this project. Batching supports the two Jev routes, not Solar. A missing or out-of-vocabulary verdict affects only its rule. If an answer breaks the SDK response schema, the entire reply fails open; Vaudeville does not keep other verdicts from it. A timeout or provider failure does not trigger separate requests. Vaudeville does not log SDK rejection exceptions or raw provider response bodies. These checks do not establish the hosted model's accuracy.
 
 ## Safe demonstration of the single-question judge
 

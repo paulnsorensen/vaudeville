@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--cross-validate` and `just eval-cv` are no longer available.
 
 ### Fixed
+- `vaudeville path` prints the full rule file path without wrapping it to the terminal width.
 - A `Stop` or `SubagentStop` event with `stop_hook_active: true` no longer blocks again; the block is capped to `warn` and logged with `downgrade: stop-hook-active`, so a misfiring `Stop` rule cannot loop
 
 ### Upgrade Note

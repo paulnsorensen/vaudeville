@@ -20,6 +20,11 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+_DIRECT_LAUNCH = "--_direct-launch" in sys.argv
+_RETRY_UV = 125
+if _DIRECT_LAUNCH and sys.version_info < (3, 11):
+    sys.exit(_RETRY_UV)
+
 PLUGIN_ROOT = os.environ.get(
     "CLAUDE_PLUGIN_ROOT",
     str(Path(__file__).resolve().parent.parent),
@@ -32,6 +37,8 @@ try:
     from vaudeville.core import VaudevilleClient
     from vaudeville.core.protocol import GENERIC_ALLOW, HookResponse
 except Exception as exc:  # broken install or unsupported host: allow the hook
+    if _DIRECT_LAUNCH:
+        sys.exit(_RETRY_UV)
     print(f"[vaudeville] import failed ({exc!r}) — fail open", file=sys.stderr)
     sys.exit(0)
 
@@ -80,7 +87,7 @@ def _run() -> None:
         _exit_allow(harness)
 
     print(response["stdout"])
-    sys.exit(response["exit_code"])
+    sys.exit(0 if _DIRECT_LAUNCH else response["exit_code"])
 
 
 def main() -> None:

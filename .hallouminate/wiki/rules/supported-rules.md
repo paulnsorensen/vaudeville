@@ -7,7 +7,8 @@ confidence: high
 
 Vaudeville supports two semantic rule types: decide and rewrite.
 Confidence gates, judgement, and escalation are behaviors within those types, not additional schema types.[^1]
-The core rule descriptions were verified at revision `127ee2f` on 2026-10-12. The Stop rule examples and the distinction from the opt-in judge were verified on 2026-12-09.
+The core rule descriptions use revision `127ee2f` (2026-10-12). The Stop examples and opt-in judge were verified on 2026-12-09.
+The separate `prototype_verification` user configuration enables one experimental cross-event obligation. It does not add a third YAML rule type.[^12]
 
 ## Semantic rule types
 
@@ -89,8 +90,22 @@ Each completion rule is a separate YAML file. Installed alone, it sees only the 
 
 Supported rule matching uses the current event.
 Escalation and rewrite targets must match that same event.[^11]
-General cross-event arming is not present in the checked schema and pipeline.
+General cross-event arming is not part of the decide/rewrite YAML schema.
+A separate experimental configuration explores one cross-event verification obligation.[^12]
 See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for unapproved proposals.
+
+## Experimental verification obligation
+
+Supported semantic rules remain separate from the experimental verification obligation on `prototype/stateful-verification`.[^12]
+Opt in with a `prototype_verification` block in user configuration.
+Its `commands` list contains exact whole-project Bash verification commands; its default `tier` is `warn`.
+A native Claude Code Edit or Write or a successful Codex CLI `apply_patch` arms the reminder for that harness, session, and project.
+Stop lists the exact verifier commands. Only a confirmed pass after the latest edit clears the reminder; missing status is not success.
+The prototype reuses existing tiers and guards and adds no YAML rule type.
+A decide rule can declare `when: verification-pending` with `event: Stop`; it then evaluates only while an obligation is pending.
+Such a rule can ask Jev whether the final message claims verification; it never clears an obligation.
+It does not support general sequences, windows, counters, or persistent state.
+See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for prototype limitations and unresolved design questions.
 
 [^1]: vaudeville/rules/models.py:67-85,172-214,234-244.
 [^2]: vaudeville/server/agents/output_types.py:20-43; vaudeville/rules/models.py:92-99.
@@ -101,7 +116,8 @@ See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for unapproved 
 [^7]: vaudeville/rules/loader.py:107-130,146-181.
 [^8]: vaudeville/rules/models.py:193-230; vaudeville/rules/loader.py:172-180.
 [^9]: skills/add-hook/SKILL.md:16-25.
-[^10]: examples/README.md:27-33; examples/rules/stop-deferred-work.yaml:15-37; examples/rules/stop-missed-instruction.yaml:17-37; examples/rules/stop-recoverable-blocker.yaml:15-37; tests/bdd/test_stop_judge_wire.py:62-77; [TypeSafe (Jev), example](https://pydantic.dev/docs/ai/models/typesafe/#example).
-[^11]: vaudeville/server/hook/pipeline.py:142-152,530-560.
+[^10]: examples/rules/git-gate.yaml:70-73; examples/rules/deferral-detector.yaml:50-53; examples/README.md:27-33; examples/rules/stop-deferred-work.yaml:15-37; examples/rules/stop-missed-instruction.yaml:17-37; examples/rules/stop-recoverable-blocker.yaml:15-37; tests/bdd/test_stop_judge_wire.py:62-77; [TypeSafe (Jev), example](https://pydantic.dev/docs/ai/models/typesafe/#example).
+[^11]: vaudeville/server/hook/pipeline.py:142-152,530-560 at catalog revision `127ee2f`.
+[^12]: [Stateful verification prototype](../../../docs/prototypes/stateful-verification.md); vaudeville/server/hook/obligations.py; vaudeville/server/hook/pipeline.py.
 
-_Sources: Repository revision `127ee2f` for the core rules; the linked YAML files and prototype guide for the Stop examples. Updated: 2026-12-09._
+_Sources: Revision `127ee2f` for the core rules; the linked YAML files and prototype guide for the Stop examples and verification obligation._

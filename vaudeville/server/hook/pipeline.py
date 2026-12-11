@@ -48,7 +48,9 @@ from vaudeville.server.harness import (
     get_adapter,
 )
 from vaudeville.server.user_config import UserConfig, load_user_config
+from vaudeville.verify import invocation
 
+from .obligations import ObligationTracker
 from .precedence import EvaluatedAction, merge
 from .stop_judge import (
     BLOCK_REASON,
@@ -63,6 +65,7 @@ from .stop_judge import (
 from .tier import apply_tier_ceiling
 
 logger = logging.getLogger(__name__)
+_obligations = ObligationTracker()
 
 # `escalate` is a one-hop, bounded operation; `run` is fire-and-forget.
 DEFAULT_ESCALATE_DEADLINE_SECONDS = 3.0
@@ -151,6 +154,12 @@ def _run_pipeline(
     payload = request.get("payload")
     raw = payload if isinstance(payload, Mapping) else {}
     event: HookEvent = adapter.normalize(raw)
+    try:
+        pending = _obligations.observe(event, config.prototype_verification)
+    except Exception:
+        # The experimental gate fails open and does not skip the rules below.
+        logger.exception("verification obligation tracking raised; ignoring")
+        pending = False
     if event.awaiting_background:
         # Rules evaluate the stop that follows the last background completion.
         return _to_wire(adapter.render_allow())
@@ -182,10 +191,30 @@ def _run_pipeline(
     matching = [
         rule
         for rule in ruleset.for_event(event.event)
-        if isinstance(rule, DecideRule) and _matcher_matches(rule.matcher, event.tool_name)
+        if isinstance(rule, DecideRule)
+        and _matcher_matches(rule.matcher, event.tool_name)
+        and (rule.when is None or pending)
     ]
 
     evaluated: list[EvaluatedAction] = []
+    if pending and config.prototype_verification is not None:
+        tier = config.prototype_verification.tier
+        if tier != "disabled":
+            action_name, downgrade = apply_tier_ceiling("block", tier)
+            if action_name == "block" and _is_stop_loop(event):
+                action_name, downgrade = "warn", _STOP_LOOP_GUARD
+            obligation = EvaluatedAction(
+                rule_name="prototype-verification",
+                action_name=action_name,
+                message=_obligation_message(config.prototype_verification.commands),
+                downgrade=downgrade,
+                verdict="pending",
+                outcome="pending",
+                tier=tier,
+            )
+            evaluated.append(obligation)
+            if action_name in _NO_DEFER:
+                _log_evaluated(event_logger, obligation, downgrade=downgrade)
     event_json = json.dumps(dict(raw))
     decide_memo: _DecideMemo = {}
 
@@ -334,6 +363,12 @@ def _run_pipeline(
             downgrade=_merge_downgrade(item.downgrade, context_drops),
         )
     return _to_wire(rendered)
+
+
+def _obligation_message(commands: list[str]) -> str:
+    """Give the host an exact invocation that can report the check's exit status."""
+    listed = ", ".join(f"`{invocation(command)}`" for command in commands)
+    return f"Verify the latest edit. Run one of these exact commands: {listed}"
 
 
 _BATCH_ACTIONS = frozenset({"allow", "log", "warn", "block", "feedback"})

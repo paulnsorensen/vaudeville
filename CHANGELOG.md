@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `/hook-suggester` mines final assistant messages for semantic `Stop` rule candidates and gives real examples as candidate `test_cases`; session analytics gains a `final_messages` table
 
 ### Changed
+- Command hooks use a ready plugin environment directly and fall back to uv only before reading an event.
 - The lockfile updates AnyIO from 4.13.0 to 4.14.2 and Pygments from 2.19.2 to 2.20.0.
 - Claude Code `Stop` rules skip a stop while the transcript shows a background subagent that has not reported back; a stopped or crashed subagent, or a launch older than two hours, no longer suppresses them
 - `events.jsonl` `confidence` is now nullable (null when the model reports none), and gains `unsure`, `unsure_below`, and `confidence_missing` fields

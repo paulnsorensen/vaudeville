@@ -13,11 +13,9 @@ from vaudeville.server.harness import HookEvent
 from vaudeville.server.hook import pipeline
 from vaudeville.server.hook.obligations import ObligationTracker
 from vaudeville.server.user_config import PrototypeVerificationConfig, UserConfig
+from vaudeville.verify import invocation
 
-MESSAGE = (
-    "Run a verification command after the latest edit. "
-    "Use one of these exact commands: `pytest -q`"
-)
+MESSAGE = f"Verify the latest edit. Run one of these exact commands: `{invocation('pytest -q')}`"
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +81,7 @@ def test_edit_verify_edit_trace(tmp_path: Path) -> None:
             "Bash",
             "b1",
             tool_input=command,
-            tool_response={"stdout": "ok", "stderr": "", "interrupted": False},
+            tool_response={"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0},
         ),
     )
     assert decision(run(tmp_path, hook(tmp_path, "Stop"))) == "allow"
@@ -108,7 +106,7 @@ def test_edit_verify_edit_trace(tmp_path: Path) -> None:
             "Bash",
             "b1",
             tool_input=command,
-            tool_response={"stdout": "ok", "stderr": "", "interrupted": False},
+            tool_response={"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0},
         ),
     )
     assert decision(run(tmp_path, hook(tmp_path, "Stop"))) == "block"
@@ -145,7 +143,7 @@ def test_stale_and_failed_evidence(tmp_path: Path) -> None:
             "Bash",
             "b1",
             tool_input=command,
-            tool_response={"stdout": "ok", "stderr": "", "interrupted": False},
+            tool_response={"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0},
         ),
     )
     assert decision(run(tmp_path, hook(tmp_path, "Stop"))) == "block"
@@ -286,7 +284,7 @@ def test_invalid_completion_consumes_attempt(
     (tmp_path / ".git").mkdir()
     edit = {"file_path": str(tmp_path / "a.py")}
     command = {"command": "pytest -q"}
-    response = {"stdout": "ok", "stderr": "", "interrupted": False}
+    response = {"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0}
     run(tmp_path, hook(tmp_path, "PostToolUse", "Edit", "e1", tool_input=edit))
     run(tmp_path, hook(tmp_path, "PreToolUse", "Bash", "b1", tool_input=command))
     event = str(completion.get("hook_event_name", "PostToolUse"))
@@ -307,7 +305,7 @@ def test_subdirectory_completion_and_removed_command_do_not_clear(tmp_path: Path
     child.mkdir()
     edit = {"file_path": str(tmp_path / "a.py")}
     command = {"command": "pytest -q"}
-    response = {"stdout": "ok", "stderr": "", "interrupted": False}
+    response = {"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0}
     run(tmp_path, hook(tmp_path, "PostToolUse", "Edit", "e1", tool_input=edit))
     run(tmp_path, hook(tmp_path, "PreToolUse", "Bash", "b1", tool_input=command))
     run(
@@ -331,7 +329,7 @@ def test_session_in_subdirectory_clears_from_same_directory(tmp_path: Path) -> N
     child = tmp_path / "child"
     child.mkdir()
     command = {"command": "pytest -q"}
-    response = {"stdout": "ok", "stderr": "", "interrupted": False}
+    response = {"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0}
     edit = {"file_path": str(child / "a.py")}
     run(child, hook(child, "PostToolUse", "Edit", "e1", tool_input=edit))
     assert decision(run(child, hook(child, "Stop"))) == "block"
@@ -415,7 +413,7 @@ def test_pending_gated_rule_runs_only_while_pending(
 
     stop = hook(tmp_path, "Stop", last_assistant_message="All tests pass.")
     command = {"command": "pytest -q"}
-    response = {"stdout": "ok", "stderr": "", "interrupted": False}
+    response = {"stdout": "ok", "stderr": "", "interrupted": False, "exit_code": 0}
     edit = {"file_path": str(tmp_path / "a.py")}
     assert send(stop)["stdout"] == ""
     assert recorder.call_count == 0

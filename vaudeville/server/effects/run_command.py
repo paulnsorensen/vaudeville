@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import fnmatch
 import logging
-import os
 import subprocess
 import threading
 
+from vaudeville.server.command_env import child_env
 from vaudeville.server.user_config import UserConfig
 
 logger = logging.getLogger(__name__)
@@ -37,7 +36,7 @@ def run_named_command(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
-            env=_child_env(config),
+            env=child_env(config),
         )
     except (OSError, ValueError) as exc:
         logger.warning("run command %r failed to start: %s; skipped", name, exc)
@@ -61,36 +60,3 @@ def run_named_command(
 
     threading.Thread(target=_write_stdin, daemon=True).start()
     return True
-
-
-# Case-sensitive uppercase patterns for env var names commonly used for
-# credentials. This is a best-effort scrub, not an exhaustive guarantee:
-# a secret under an unmatched name still reaches the child process.
-_SECRET_NAME_PATTERNS: tuple[str, ...] = (
-    "*_API_KEY",
-    "*_AUTH_TOKEN",
-    "*_TOKEN",
-    "*SECRET*",
-    "ANTHROPIC_*",
-    "OPENAI_*",
-    "AWS_*",
-)
-
-
-def _looks_like_secret_name(name: str) -> bool:
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in _SECRET_NAME_PATTERNS)
-
-
-def _child_env(config: UserConfig) -> dict[str, str]:
-    """Copy the parent env, dropping configured provider key env vars and
-    names that look like credentials.
-
-    Any project rule may invoke any configured command. This drops every
-    configured `key_env` plus names matching common credential patterns
-    (`*_API_KEY`, `*_AUTH_TOKEN`, `*_TOKEN`, `*SECRET*`, `ANTHROPIC_*`,
-    `OPENAI_*`, `AWS_*`); it does not guarantee every secret is removed.
-    """
-    key_envs = {provider.key_env for provider in config.providers.values() if provider.key_env}
-    return {
-        k: v for k, v in os.environ.items() if k not in key_envs and not _looks_like_secret_name(k)
-    }

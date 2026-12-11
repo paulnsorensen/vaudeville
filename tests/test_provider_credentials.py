@@ -13,7 +13,7 @@ from pydantic_ai.models.typesafe import TypeSafeModel
 from vaudeville.rules import DecideRule, parse_rule
 from vaudeville.server.agents import model_resolution
 from vaudeville.server.agents.model_resolution import resolve_model
-from vaudeville.server.effects.run_command import _child_env
+from vaudeville.server.command_env import child_env
 from vaudeville.server.user_config import ProviderConfig, UserConfig
 
 
@@ -158,7 +158,7 @@ def test_file_config_does_not_read_secret_and_child_keeps_path(
     monkeypatch.setenv("CUSTOM_CREDENTIAL", "secret")
     config = _config({"key_file_env": "KEY_PATH"})
     config.providers["other"] = ProviderConfig(key_env="CUSTOM_CREDENTIAL")
-    child = _child_env(config)
+    child = child_env(config)
     assert child["KEY_PATH"] == str(tmp_path / "missing")
     assert "CUSTOM_CREDENTIAL" not in child
 

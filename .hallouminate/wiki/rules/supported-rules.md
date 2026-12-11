@@ -99,8 +99,8 @@ See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for unapproved 
 Supported semantic rules remain separate from the experimental verification obligation on `prototype/stateful-verification`.[^12]
 Opt in with a `prototype_verification` block in user configuration.
 Its `commands` list contains exact whole-project Bash verification commands; its default `tier` is `warn`.
-Successful observed Edit/Write events arm session/project obligations.
-Correlated verification after the latest edit can clear them; Stop checks pending state.
+A native Claude Code Edit or Write or a successful Codex CLI `apply_patch` arms the reminder for that harness, session, and project.
+Stop lists the exact verifier commands. Only a confirmed pass after the latest edit clears the reminder; missing status is not success.
 The prototype reuses existing tiers and guards and adds no YAML rule type.
 A decide rule can declare `when: verification-pending` with `event: Stop`; it then evaluates only while an obligation is pending.
 Such a rule can ask Jev whether the final message claims verification; it never clears an obligation.

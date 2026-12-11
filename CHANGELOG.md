@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Add an opt-in verification reminder for Claude Code and Codex CLI. It stays pending after a native edit until a configured check passes.
 - Add an opt-in Stop judge for Codex and Claude Code. It compares the final reply with the request and an approved instruction excerpt using Jev or Solar Decide Flash.
 - Let an approved project batch named YAML Stop rules in one Jev request. Each rule keeps its own verdict and tier. This is off by default for both harnesses.
 - Add five CLI and live-hook behavior scenarios with real rule persistence, daemon enforcement, and an installed-wheel smoke check.

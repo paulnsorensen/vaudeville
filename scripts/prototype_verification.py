@@ -45,7 +45,7 @@ def main() -> None:
 
         edit = {"file_path": str(root / "example.py")}
         command = {"command": "pytest -q"}
-        response = {"stdout": "1 passed", "stderr": "", "interrupted": False}
+        response = {"stdout": "1 passed", "stderr": "", "interrupted": False, "exit_code": 0}
         send("edit", "PostToolUse", "Edit", "e1", tool_input=edit)
         send("pending", "Stop")
         send("verify-start", "PreToolUse", "Bash", "b1", tool_input=command)

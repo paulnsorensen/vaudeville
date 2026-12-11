@@ -60,12 +60,11 @@ See [supported rules](../rules/supported-rules.md).
 ## Verification obligation prototype
 
 The verification obligation prototype on `prototype/stateful-verification` uses temporary session/project scope and in-memory state.[^3]
-A successful main-agent Claude Code Edit or Write inside the project arms a verification obligation.
-A configured foreground Bash command can start from any project directory.
-Its start records the edit generation, tool-use identity, and directory.
-Its completion must report the same directory.
-The Stop message names each configured command, because matching is exact.
-Observed successful completion clears only that generation; verification started before another edit cannot clear the newer work.
+A main-agent Claude Code Edit or Write or a successful Codex CLI `apply_patch` inside the project arms a verification obligation.
+Stop lists exact invocations of the configured verifiers.
+A foreground verifier runs under the host shell's permissions. It reports the command and actual directory only after a zero exit.
+The tracker matches the harness, session, project, tool use, directory, and edit generation. Codex also supplies a turn ID.
+A matching bare Claude command can clear on an explicit integer zero. A missing exit code cannot prove that a check passed.
 Failed, unknown, mismatched, and retained duplicate evidence do not clear later obligations.
 Stop checks pending obligations through existing tiers, action precedence, and continuation guards.
 The prototype evaluates emitted Stop events; it does not create them.
@@ -93,11 +92,11 @@ Stateful rule patterns have established conceptual precedent in the linked sourc
 Their application to agent hooks remains speculative.
 Use mold to define and validate the permanent contract before stabilization.
 The original research runs no live Jev API call or stateful prototype.
-A headless Claude Code 2.1.296 capture confirms the PostToolUse and PostToolUseFailure Bash shapes the prototype uses.[^3]
+Local loopback checks with Claude Code 2.1.337 and Codex CLI 0.166.0 confirm that a silent nonzero check can emit ordinary PostToolUse.[^3]
 No live Jev call through a pending-gated rule is verified yet.
 
 [^1]: vaudeville/rules/models.py:67-85,172-185; vaudeville/server/hook/pipeline.py:142-152,530-560.
 [^2]: https://github.com/paulnsorensen/vaudeville/pull/115; https://github.com/paulnsorensen/vaudeville/pull/116.
-[^3]: Prototype branch based on 3da9451; vaudeville/server/user_config.py:63-87; vaudeville/server/hook/obligations.py:35-133; vaudeville/server/hook/pipeline.py:140-183; scripts/prototype_verification.py:13-61.
+[^3]: [Prototype guide and verification steps](../../../docs/prototypes/stateful-verification.md); `vaudeville/server/hook/obligations.py`; `vaudeville/verify.py`; `tests/test_verification_parity.py`.
 
 _Source: Cited primary research and inspected prototype branch based on 3da9451 · Updated: 2026-10-12 · Supersedes: unqualified absence of a stateful prototype_

@@ -127,7 +127,6 @@ class UserConfig(BaseModel):
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
     commands: dict[str, Annotated[list[str], Field(min_length=1)]] = Field(default_factory=dict)
     prototype_verification: PrototypeVerificationConfig | None = None
-
     stop_judge: StopJudgeConfig = Field(default_factory=StopJudgeConfig)
 
 

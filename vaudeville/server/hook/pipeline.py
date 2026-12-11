@@ -48,6 +48,7 @@ from vaudeville.server.harness import (
     get_adapter,
 )
 from vaudeville.server.user_config import UserConfig, load_user_config
+from vaudeville.verify import invocation
 
 from .obligations import ObligationTracker
 from .precedence import EvaluatedAction, merge
@@ -365,12 +366,9 @@ def _run_pipeline(
 
 
 def _obligation_message(commands: list[str]) -> str:
-    """Name each command, because the tracker matches the command string exactly."""
-    listed = ", ".join(f"`{command}`" for command in commands)
-    return (
-        "Run a verification command after the latest edit. "
-        f"Use one of these exact commands: {listed}"
-    )
+    """Give the host an exact invocation that can report the check's exit status."""
+    listed = ", ".join(f"`{invocation(command)}`" for command in commands)
+    return f"Verify the latest edit. Run one of these exact commands: {listed}"
 
 
 _BATCH_ACTIONS = frozenset({"allow", "log", "warn", "block", "feedback"})

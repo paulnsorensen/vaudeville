@@ -927,7 +927,7 @@ class TestCmdPath:
         import subprocess
         import sys
 
-        home = tmp_path / ("x" * 81)
+        home = tmp_path / ("x" * columns)
         path = _write_rule(_home_rules(home), "my-rule")
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("COLUMNS", str(columns))

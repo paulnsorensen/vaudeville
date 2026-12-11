@@ -14,7 +14,7 @@ import logging
 import os
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeVar
 
 from vaudeville.core import prepare_text, truncate_for_event
@@ -51,6 +51,16 @@ from vaudeville.server.user_config import UserConfig, load_user_config
 
 from .obligations import ObligationTracker
 from .precedence import EvaluatedAction, merge
+from .stop_judge import (
+    BLOCK_REASON,
+    clear_session,
+    context_for,
+    decide_stop_batch,
+    decide_stop_judge,
+    make_rule,
+    route_request,
+    selected_project,
+)
 from .tier import apply_tier_ceiling
 
 logger = logging.getLogger(__name__)
@@ -154,9 +164,29 @@ def _run_pipeline(
         return _to_wire(adapter.render_allow())
     text = truncate_for_event(prepare_text(event.text, event.event), event.event)
     event = event.model_copy(update={"text": text})
+    stop_project = selected_project(config, event)
+    if stop_project is None or stop_project.batch_rules == []:
+        clear_session(event)
+    stop_context = (
+        context_for(event, stop_project)
+        if stop_project is not None and stop_project.batch_rules != []
+        else None
+    )
 
     ruleset: RuleSet = load_layered(project_root_for(event.cwd) if event.cwd else None)
-    by_name = ruleset.by_name()
+    all_by_name = ruleset.by_name()
+    by_name = all_by_name
+    batch_names = (
+        set(stop_project.batch_rules)
+        if (
+            event.event == "Stop"
+            and stop_project is not None
+            and stop_project.batch_rules is not None
+        )
+        else set()
+    )
+    if batch_names:
+        by_name = {name: rule for name, rule in by_name.items() if name not in batch_names}
     matching = [
         rule
         for rule in ruleset.for_event(event.event)
@@ -188,7 +218,7 @@ def _run_pipeline(
     decide_memo: _DecideMemo = {}
 
     for rule in matching:
-        if rule.tier == "disabled":
+        if rule.name in batch_names or rule.tier == "disabled":
             continue
         action = _evaluate_rule(
             rule,
@@ -204,6 +234,87 @@ def _run_pipeline(
             decide_memo=decide_memo,
         )
         if action is not None:
+            evaluated.append(action)
+
+    if stop_project is not None and stop_project.batch_rules is not None:
+        batch_rules: list[DecideRule] = []
+        for name in stop_project.batch_rules:
+            candidate = all_by_name.get(name)
+            if (
+                isinstance(candidate, DecideRule)
+                and candidate in matching
+                and _batch_eligible(candidate)
+            ):
+                batch_rules.append(candidate)
+        if stop_context is not None and batch_rules:
+            batch_start = clock()
+            batch_result = escalate_result(
+                lambda: decide_stop_batch(stop_project, stop_context, batch_rules),
+                deadline=_remaining_budget(clock, start_time, deadline_seconds),
+                rule_name="stop-batch",
+            )
+            batch_latency_ms = (clock() - batch_start) * 1000
+            batch_answers = batch_result.value or {}
+            batch_model = route_request(stop_project)[0]
+            judge_event = event.model_copy(update={"text": stop_context})
+            for rule in batch_rules:
+                action = _evaluate_rule(
+                    rule,
+                    by_name={},
+                    event=judge_event,
+                    config=config,
+                    decide_fn=decide_fn,
+                    clock=clock,
+                    logger_fn=event_logger,
+                    prompt_chars=len(stop_context),
+                    start_time=start_time,
+                    deadline_seconds=deadline_seconds,
+                    decide_memo={},
+                    project_tier=stop_project.tier,
+                    model_name_override=batch_model,
+                    precomputed=(
+                        EscalateResult(
+                            value=(
+                                batch_answers.get(rule.name, DecideResult(outcome=None))
+                                if batch_result.value is not None
+                                else None
+                            ),
+                            timed_out=batch_result.timed_out,
+                            error=batch_result.error,
+                        ),
+                        batch_latency_ms,
+                    ),
+                )
+                if action is not None:
+                    evaluated.append(action)
+    elif stop_context is not None and stop_project is not None:
+        judge_rule = make_rule(stop_project)
+        judge_event = event.model_copy(update={"text": stop_context})
+        judge_config = UserConfig(providers={"typesafe": stop_project.provider})
+        judge_decide_fn: DecideFn = decide_fn
+        if decide_fn is default_decide:
+
+            def judge_decide_fn(
+                _rule: DecideRule, _config: UserConfig, value: str
+            ) -> DecideResult:
+                return decide_stop_judge(stop_project, value)
+
+        action = _evaluate_rule(
+            judge_rule,
+            by_name={judge_rule.name: judge_rule},
+            event=judge_event,
+            config=judge_config,
+            decide_fn=judge_decide_fn,
+            clock=clock,
+            logger_fn=event_logger,
+            prompt_chars=len(stop_context),
+            start_time=start_time,
+            deadline_seconds=deadline_seconds,
+            decide_memo={},
+        )
+        if action is not None:
+            if action.verdict in BLOCK_REASON:
+                action = replace(action, message=BLOCK_REASON[action.verdict])
             evaluated.append(action)
 
     result = merge(evaluated)
@@ -262,6 +373,23 @@ def _obligation_message(commands: list[str]) -> str:
     )
 
 
+_BATCH_ACTIONS = frozenset({"allow", "log", "warn", "block", "feedback"})
+_BATCH_MODELS = frozenset({"typesafe:jev-1.14.0", "typesafe:typesafe/jev-1.14"})
+
+
+def _batch_eligible(rule: DecideRule) -> bool:
+    """Only classification actions may consume enriched Stop context."""
+    actions = [action.action for action in rule.on.values()]
+    if rule.unsure is not None:
+        actions.append(rule.unsure.action.action)
+    return (
+        rule.event == "Stop"
+        and rule.tier != "disabled"
+        and rule.model in _BATCH_MODELS
+        and all(action in _BATCH_ACTIONS for action in actions)
+    )
+
+
 def _is_stop_loop(event: HookEvent) -> bool:
     """True when a Stop hook already forced this turn to continue."""
     return event.stop_hook_active and event.event in _STOP_EVENTS
@@ -286,8 +414,11 @@ def _evaluate_rule(
     start_time: float,
     deadline_seconds: float,
     decide_memo: _DecideMemo,
+    project_tier: str | None = None,
+    model_name_override: str | None = None,
+    precomputed: tuple[EscalateResult[DecideResult], float] | None = None,
 ) -> EvaluatedAction | None:
-    model_name = rule.model or config.default_model
+    model_name = model_name_override or rule.model or config.default_model
 
     if not event.text:
         _log_decision(
@@ -302,7 +433,7 @@ def _evaluate_rule(
         )
         return None
 
-    decide_outcome, latency_ms = _memoised_decide(
+    decide_outcome, latency_ms = precomputed or _memoised_decide(
         rule,
         event.text,
         config=config,
@@ -342,6 +473,13 @@ def _evaluate_rule(
     unsure = gated.unsure
     unsure_below = gated.unsure_below
     confidence_missing = gated.confidence_missing
+    if (
+        project_tier is not None
+        and action_name in {"warn", "block", "feedback"}
+        and action_obj is not None
+        and action_obj.text
+    ):
+        message = action_obj.text
 
     updated_input: dict[str, object] | None = None
     context_text: str | None = None
@@ -400,6 +538,10 @@ def _evaluate_rule(
         command = action_obj.command if action_obj is not None else None
 
     effective_name, downgrade = apply_tier_ceiling(action_name, rule.tier)
+    if project_tier == "shadow":
+        effective_name, project_downgrade = apply_tier_ceiling(effective_name, "shadow")
+        if project_downgrade:
+            downgrade = ";".join(filter(None, (downgrade, "stop-judge-tier:shadow")))
     if effective_name == "block" and _is_stop_loop(event):
         effective_name = "warn"
         downgrade = _STOP_LOOP_GUARD

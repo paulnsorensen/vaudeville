@@ -1,15 +1,14 @@
 ---
 owner: paulnsorensen
-last_verified: 2026-10-12
+last_verified: 2026-12-09
 confidence: high
 ---
 # Supported rules
 
 Vaudeville supports two semantic rule types: decide and rewrite.
 Confidence gates, judgement, and escalation are behaviors within those types, not additional schema types.[^1]
-The semantic rule catalog describes revision 127ee2f, inspected on 2026-10-12.
-On the prototype branch based on 3da9451, opt in to cross-event verification obligations with `prototype_verification` user configuration.[^12]
-This experimental configuration is not a third YAML rule type.
+The core rule descriptions use revision `127ee2f` (2026-10-12). The Stop examples and opt-in judge were verified on 2026-12-09.
+The separate `prototype_verification` user configuration enables one experimental cross-event obligation. It does not add a third YAML rule type.[^12]
 
 ## Semantic rule types
 
@@ -73,20 +72,19 @@ Project rewrite rules require scoped, non-MCP tool matching.
 Rule files cannot carry command argv.[^8]
 Native structural hooks provide exact checks outside this semantic YAML schema.[^9]
 
-## Bundled rules and documentation drift
+## Bundled examples
 
-Supported examples have these actual YAML values.
+Installing a file selects an ordinary YAML rule. Each rule has its own tier:
 
 | Rule | Event | Actual tier | Intended violation action |
 | --- | --- | --- | --- |
 | git-gate | Stop | shadow | block |
 | deferral-detector | PreToolUse | warn | block |
+| stop-deferred-work | Stop | shadow | block |
+| stop-missed-instruction | Stop | shadow | block |
+| stop-recoverable-blocker | Stop | shadow | block |
 
-The examples README describes both rules as warn.
-The git-gate YAML instead sets shadow.
-The YAML and implementation control runtime behavior.[^10]
-Older examples prose also describes different log-tier behavior and global-rule overrides.
-This page follows the current implementation.
+Each completion rule is a separate YAML file. Installed alone, it sees only the final reply. An operator can list installed rule names in an approved project's `stop_judge.projects[].batch_rules` to send them together to Jev with the current request and bounded context. One reply can violate two rules. Each keeps its verdict and tier. Omitting `batch_rules` keeps the single-question judge; copying YAML alone never authorizes sending request history.[^10]
 
 ## Cross-event limit
 
@@ -118,8 +116,8 @@ See [stateful rule patterns](../ideas/stateful-rule-patterns.md) for prototype l
 [^7]: vaudeville/rules/loader.py:107-130,146-181.
 [^8]: vaudeville/rules/models.py:193-230; vaudeville/rules/loader.py:172-180.
 [^9]: skills/add-hook/SKILL.md:16-25.
-[^10]: examples/rules/git-gate.yaml:70-73; examples/rules/deferral-detector.yaml:50-53; examples/README.md:3,41-47.
-[^11]: vaudeville/server/hook/pipeline.py:142-152,530-560 at catalog revision 127ee2f.
-[^12]: Prototype branch based on 3da9451; vaudeville/server/user_config.py:63-87; vaudeville/server/hook/obligations.py:35-133; vaudeville/server/hook/pipeline.py:140-183.
+[^10]: examples/rules/git-gate.yaml:70-73; examples/rules/deferral-detector.yaml:50-53; examples/README.md:27-33; examples/rules/stop-deferred-work.yaml:15-37; examples/rules/stop-missed-instruction.yaml:17-37; examples/rules/stop-recoverable-blocker.yaml:15-37; tests/bdd/test_stop_judge_wire.py:62-77; [TypeSafe (Jev), example](https://pydantic.dev/docs/ai/models/typesafe/#example).
+[^11]: vaudeville/server/hook/pipeline.py:142-152,530-560 at catalog revision `127ee2f`.
+[^12]: [Stateful verification prototype](../../../docs/prototypes/stateful-verification.md); vaudeville/server/hook/obligations.py; vaudeville/server/hook/pipeline.py.
 
-_Source: Semantic catalog at 127ee2f, prototype branch based on 3da9451, and cited primary documentation · Updated: 2026-10-12 · Supersedes: unqualified pipeline absence; conflicting examples prose on tiers and global-rule ownership_
+_Sources: Revision `127ee2f` for the core rules; the linked YAML files and prototype guide for the Stop examples and verification obligation._

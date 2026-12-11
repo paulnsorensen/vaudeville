@@ -19,7 +19,7 @@ Example file::
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -76,6 +76,48 @@ class PrototypeVerificationConfig(BaseModel):
         return commands
 
 
+class StopJudgeProject(BaseModel):
+    """Operator-approved project boundary for the optional Stop judge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    root: str
+    route: Literal["direct_jev", "openrouter_jev", "openrouter_solar"]
+    provider: ProviderConfig
+    tier: Literal["shadow", "block"] = "shadow"
+    batch_rules: list[str] | None = None
+    global_instruction_excerpt: str = Field(default="", max_length=2000)
+
+    @field_validator("root")
+    @classmethod
+    def _absolute_root(cls, value: str) -> str:
+        path = Path(value)
+        if not path.is_absolute():
+            raise ValueError("stop_judge project root must be an absolute directory")
+        return str(path.resolve())
+
+    @model_validator(mode="after")
+    def _pinned_provider(self) -> StopJudgeProject:
+        if self.provider.base_url is not None:
+            raise ValueError("stop_judge provider base_url is pinned by route")
+        if self.batch_rules is not None:
+            if self.route == "openrouter_solar":
+                raise ValueError("stop_judge batch_rules requires a Jev route")
+            if any(not name.strip() for name in self.batch_rules):
+                raise ValueError("stop_judge batch_rules names must not be empty")
+            if len(self.batch_rules) != len(set(self.batch_rules)):
+                raise ValueError("stop_judge batch_rules names must be distinct")
+        return self
+
+
+class StopJudgeConfig(BaseModel):
+    """Projects explicitly permitted to send bounded Stop context to a model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    projects: list[StopJudgeProject] = Field(default_factory=list)
+
+
 class UserConfig(BaseModel):
     """Parsed ~/.vaudeville/config: default model, providers, commands."""
 
@@ -85,6 +127,8 @@ class UserConfig(BaseModel):
     providers: dict[str, ProviderConfig] = Field(default_factory=dict)
     commands: dict[str, Annotated[list[str], Field(min_length=1)]] = Field(default_factory=dict)
     prototype_verification: PrototypeVerificationConfig | None = None
+
+    stop_judge: StopJudgeConfig = Field(default_factory=StopJudgeConfig)
 
 
 def load_user_config(path: str | Path | None = None) -> UserConfig:

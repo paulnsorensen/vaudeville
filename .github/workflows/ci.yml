@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15]
+        os: [ubuntu-latest, macos-15, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -60,6 +60,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Smoke-test hook startup and fail-open
+        run: |
+          # The daemon keeps a per-UID version stamp. Never reuse an existing runtime.
+          mkdir -m 700 "/tmp/vaudeville-$(id -u)"
+          uv run --locked python scripts/smoke_hooks.py
 
       - name: Run tests
         run: uv run --locked pytest

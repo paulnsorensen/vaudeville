@@ -51,6 +51,10 @@ def main() -> None:
         plugin = smoke / "plugin"
         (plugin / "hooks").mkdir(parents=True)
         shutil.copy2(project / "hooks" / "runner.py", plugin / "hooks" / "runner.py")
+        examples = plugin / "examples" / "rules"
+        examples.mkdir(parents=True)
+        for rule in (project / "examples" / "rules").glob("stop-*.yaml"):
+            shutil.copy2(rule, examples / rule.name)
         env = os.environ.copy()
         env["VAUDEVILLE_BDD_PLUGIN_ROOT"] = str(plugin)
         for name in ("PYTHONPATH", "PYTHONHOME", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"):

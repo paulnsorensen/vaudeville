@@ -20,7 +20,7 @@ from pydantic_ai.models import Model, infer_model
 from pydantic_ai.providers import Provider, infer_provider_class
 
 from vaudeville.rules import DecideRule, RewriteRule
-from vaudeville.server.user_config import ProviderConfig, UserConfig
+from vaudeville.server.user_config import ProviderConfig, StopJudgeProject, UserConfig
 
 from .delimit import DATA_INSTRUCTION
 
@@ -93,6 +93,14 @@ def resolve_model(
         detail = type(exc).__name__
         logger.warning("vaudeville: cannot build model %r (%s); allowing", model_name, detail)
         return ModelResolution(model=None)
+
+
+def read_stop_judge_key(project: StopJudgeProject) -> str | None:
+    """Use ordinary credential references, without ordinary provider routing."""
+    try:
+        return _read_key(project.provider)
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def _read_key(provider: ProviderConfig) -> str | None:

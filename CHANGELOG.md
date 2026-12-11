@@ -7,11 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Add an opt-in Stop judge for Codex and Claude Code. It compares the final reply with the request and an approved instruction excerpt using Jev or Solar Decide Flash.
+- Let an approved project batch named YAML Stop rules in one Jev request. Each rule keeps its own verdict and tier. This is off by default for both harnesses.
 - Add five CLI and live-hook behavior scenarios with real rule persistence, daemon enforcement, and an installed-wheel smoke check.
 - Decide rules can declare an optional `unsure:` gate (`below`, `action`, `outcomes?`) that substitutes an action when a `typesafe:*` model's confidence falls below a threshold
 - `/hook-suggester` mines final assistant messages for semantic `Stop` rule candidates and gives real examples as candidate `test_cases`; session analytics gains a `final_messages` table
 
 ### Changed
+- The lockfile updates AnyIO from 4.13.0 to 4.14.2 and Pygments from 2.19.2 to 2.20.0.
 - Claude Code `Stop` rules skip a stop while the transcript shows a background subagent that has not reported back; a stopped or crashed subagent, or a launch older than two hours, no longer suppresses them
 - `events.jsonl` `confidence` is now nullable (null when the model reports none), and gains `unsure`, `unsure_below`, and `confidence_missing` fields
 - Dataset-based rule evaluation now builds and scores inline test cases through pydantic-evals
@@ -26,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `--cross-validate` and `just eval-cv` are no longer available.
 
 ### Fixed
+- `vaudeville path` prints the full rule file path without wrapping it to the terminal width.
 - A `Stop` or `SubagentStop` event with `stop_hook_active: true` no longer blocks again; the block is capped to `warn` and logged with `downgrade: stop-hook-active`, so a misfiring `Stop` rule cannot loop
 
 ### Upgrade Note
